@@ -1,0 +1,275 @@
+# Copyright (c) 2026 SMLIGHT
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for wirespec.sbl_f2 (TI SimpleLink F2 memory maps, register decoders, CCFG validation)."""
+
+from __future__ import annotations
+
+import importlib.metadata
+
+import pytest
+
+import wirespec
+from wirespec import sbl, sbl_f2
+
+
+def test_package_exports_and_profile_conformance() -> None:
+    assert isinstance(wirespec.__version__, str)
+    assert bool(wirespec.__version__)
+    assert wirespec.__version__ == importlib.metadata.version("wirespec")
+    assert wirespec.sbl_f2 is sbl_f2
+    assert isinstance(sbl_f2.CC2652P7, sbl.SiliconProfile)
+    assert isinstance(sbl_f2.CC2674P10, sbl.SiliconProfile)
+    assert sbl_f2.encode_packet is sbl.encode_packet
+    assert sbl_f2.decode_packet is sbl.decode_packet
+    assert sbl_f2.encode_sync is sbl.encode_sync
+    assert sbl_f2.SblDeframer is sbl.SblDeframer
+
+
+def test_chip_specs_and_lookups() -> None:
+    assert sbl_f2.CC2652P.wafer_id == 0xBB41
+    assert sbl_f2.CC2652P.m33 is False
+    assert sbl_f2.CC2652P.flash_size == 352 * 1024
+    assert sbl_f2.CC2652P.bl_config_addr == 352 * 1024 - 0x28
+    assert sbl_f2.CC2652P.bl_config_mmio_addr == 0x50004FD8
+    assert sbl_f2.CC2652P.erase_conf_addr == 352 * 1024 - 0x24
+    assert sbl_f2.CC2652P.erase_conf_1_addr is None
+    assert sbl_f2.CC2652P.image_valid_conf_addr == 352 * 1024 - 0x14
+    assert sbl_f2.CC2652P.ieee_mac_flash_addr == 352 * 1024 - 0x38
+    assert sbl_f2.CC2652P.ieee_mac_mmio_addr == 0x50004FC8
+    assert sbl_f2.CC2652P.icepick_device_id_addr == 0x50001318
+    assert sbl_f2.CC2652P.user_id_addr == 0x50001294
+    assert sbl_f2.CC2652P.misc_conf_1_addr == 0x500010A0
+    assert sbl_f2.CC2652P.primary_ieee_addr == 0x500012F0
+    assert sbl_f2.CC2652P.flash_size_reg_addr == 0x4003002C
+    assert sbl_f2.CC2652P.write_protect_addrs == (
+        352 * 1024 - 0x10,
+        352 * 1024 - 0x0C,
+        352 * 1024 - 0x08,
+        352 * 1024 - 0x04,
+    )
+    assert sbl_f2.CC2652P.regions == (sbl.MemoryRegion("flash", 0, 352 * 1024),)
+    assert sbl_f2.CC2652P.flash_regions == (("flash", 0, 352 * 1024),)
+
+    assert sbl_f2.CC2652P7.wafer_id == 0xBB77
+    assert sbl_f2.CC2652P7.flash_size == 704 * 1024
+    assert sbl_f2.CC1352P7.flash_size == 704 * 1024
+
+    assert sbl_f2.CC2674P10.wafer_id == 0xBB78
+    assert sbl_f2.CC2674P10.m33 is True
+    assert sbl_f2.CC2674P10.flash_size == 1024 * 1024
+    assert sbl_f2.CC2674P10.bl_config_addr == 0x50000028
+    assert sbl_f2.CC2674P10.bl_config_mmio_addr == 0x50000028
+    assert sbl_f2.CC2674P10.erase_conf_addr == 0x5000002C
+    assert sbl_f2.CC2674P10.erase_conf_1_addr == 0x50000030
+    assert sbl_f2.CC2674P10.image_valid_conf_addr == 0x50000040
+    assert sbl_f2.CC2674P10.ieee_mac_flash_addr == 0x50000018
+    assert sbl_f2.CC2674P10.ieee_mac_mmio_addr == 0x50000018
+    assert sbl_f2.CC2674P10.icepick_device_id_addr == 0x50000B18
+    assert sbl_f2.CC2674P10.flash_size_reg_addr == 0x5803002C
+    assert sbl_f2.CC2674P10.write_protect_addrs == (0x50000044, 0x50000048, 0x5000004C, 0x50000050)
+    assert sbl_f2.CC2674P10.regions == (
+        sbl.MemoryRegion("flash", 0, 1024 * 1024),
+        sbl.MemoryRegion("ccfg", 0x50000000, 0x800),
+    )
+    assert sbl_f2.CC2674P10.flash_regions == (("flash", 0, 1024 * 1024), ("ccfg", 0x50000000, 0x800))
+
+    assert sbl_f2.ti_chip_by_name("CC1354P10") is sbl_f2.CC1354P10
+    assert sbl_f2.TI_CHIPS_BY_NAME["CC2652P7"] is sbl_f2.CC2652P7
+    assert sbl_f2.ti_chips_by_wafer_id(0xBB77) == (sbl_f2.CC1352P7, sbl_f2.CC2652P7)
+    assert sbl_f2.TI_CHIPS_BY_WAFER_ID[0xBB78] == (sbl_f2.CC1354P10, sbl_f2.CC2674P10)
+
+    assert sbl.contains_range(sbl_f2.CC2674P10, 0x50000000, 0x800) is True
+    assert sbl.contains_range(sbl_f2.CC2652P7, 0x50000000, 0x800) is False
+
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.ti_chip_by_name("UNKNOWN")
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.ti_chips_by_wafer_id(0xDEAD)
+
+
+def test_register_decoders() -> None:
+    ice_from_int = sbl_f2.decode_icepick_device_id(0x3BB4102F)
+    ice_from_bytes = sbl_f2.decode_icepick_device_id(b"\x2f\x10\xb4\x3b")
+    assert ice_from_int == ice_from_bytes
+    assert ice_from_int == sbl_f2.IcepickDeviceId(manufacturer_id=0x02F, wafer_id=0xBB41, pg_rev=3)
+
+    ice_m33 = sbl_f2.decode_icepick_device_id(0x1BB7802F)
+    assert ice_m33 == sbl_f2.IcepickDeviceId(manufacturer_id=0x02F, wafer_id=0xBB78, pg_rev=1)
+
+    raw_uid = (2 << 28) | (0 << 26) | (1 << 25) | (1 << 23) | (5 << 19) | (2 << 16) | (0x5 << 12)
+    uid = sbl_f2.decode_user_id(raw_uid.to_bytes(4, "little"))
+    assert uid == sbl_f2.UserId(pg_rev=2, ver=0, pa=True, cc13=True, sequence=5, package=2, protocols=0x5)
+
+    assert sbl_f2.decode_flash_size(44, m33=False, page_size=8192) == 352 * 1024
+    assert sbl_f2.decode_flash_size((88).to_bytes(4, "little"), m33=False, page_size=8192) == 704 * 1024
+    assert sbl_f2.decode_flash_size(0x00000200, m33=True, page_size=2048) == 1024 * 1024
+
+    bl = sbl_f2.decode_bl_config(b"\xc5\x0f\x00\xc5")
+    assert bl == sbl_f2.BlConfig(bootloader_enable=0xC5, bl_level=0, bl_pin_number=15, bl_enable=0xC5)
+
+    ec = sbl_f2.decode_erase_conf(0x00000101)
+    assert ec == sbl_f2.EraseConf(chip_erase_dis_n=1, bank_erase_dis_n=1)
+
+    ec1 = sbl_f2.decode_erase_conf_1(b"\x01\x00\x00\x00")
+    assert ec1 == sbl_f2.EraseConf1(weprot_ccfg_n=1)
+
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.decode_icepick_device_id(b"\x00\x01\x02")
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.decode_user_id(True)
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.decode_flash_size(0x1_0000_0000, m33=False, page_size=8192)
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.decode_flash_size(44, m33=False, page_size=0)
+
+
+def test_validate_ccfg_m4f_and_m33() -> None:
+    bl_ok = (0xC5 << 24) | (1 << 16) | (15 << 8) | 0xC5
+    wp_ok = (0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
+
+    status_m4f = sbl_f2.validate_ccfg(
+        sbl_f2.CC2652P7,
+        bl_config=bl_ok.to_bytes(4, "little"),
+        erase_conf=0x00000101,
+        image_valid_conf=0x00000000,
+        write_protect_words=wp_ok,
+        expected_bl_pin=15,
+        expected_bl_level=1,
+    )
+    assert status_m4f.bl_config.bl_pin_number == 15
+    assert status_m4f.erase_conf_1 is None
+    assert status_m4f.image_valid_conf == 0
+
+    status_m33 = sbl_f2.validate_ccfg(
+        sbl_f2.CC2674P10,
+        bl_config=bl_ok,
+        erase_conf=0x00000101,
+        erase_conf_1=0x00000001,
+        image_valid_conf=0x00000100,
+        write_protect_words=wp_ok,
+    )
+    assert status_m33.erase_conf_1 == sbl_f2.EraseConf1(weprot_ccfg_n=1)
+
+    with pytest.raises(sbl_f2.CcfgValidationError, match="BL_CONFIG"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=(0xFF << 24) | 0xC5,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+        )
+
+    with pytest.raises(sbl_f2.CcfgValidationError, match="BL_CONFIG"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=(0xC5 << 24) | 0xFF,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+        )
+
+    with pytest.raises(sbl_f2.CcfgValidationError, match="BL_PIN_NUMBER"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=bl_ok,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+            expected_bl_pin=14,
+        )
+    with pytest.raises(sbl_f2.CcfgValidationError, match="BL_LEVEL"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=bl_ok,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+            expected_bl_level=0,
+        )
+
+    with pytest.raises(sbl_f2.CcfgValidationError, match="BANK_ERASE_DIS_N"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=bl_ok,
+            erase_conf=0x0100,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+        )
+
+    with pytest.raises(sbl_f2.CcfgValidationError, match="ERASE_CONF_1"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2674P10,
+            bl_config=bl_ok,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+        )
+    with pytest.raises(sbl_f2.CcfgValidationError, match="WEPROT_CCFG_N"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2674P10,
+            bl_config=bl_ok,
+            erase_conf=0x0101,
+            erase_conf_1=0,
+            image_valid_conf=0,
+            write_protect_words=wp_ok,
+        )
+
+    with pytest.raises(sbl_f2.CcfgValidationError, match="write-protect words"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=bl_ok,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=(0xFFFFFFFF, 0xFFFFFFFF),
+        )
+    with pytest.raises(sbl_f2.CcfgValidationError, match="write-protect word"):
+        sbl_f2.validate_ccfg(
+            sbl_f2.CC2652P7,
+            bl_config=bl_ok,
+            erase_conf=0x0101,
+            image_valid_conf=0,
+            write_protect_words=(0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF),
+        )
+
+    for bad_ivc in (0xFFFFFFFF, sbl_f2.CC2652P7.flash_size, 0x00000040):
+        with pytest.raises(sbl_f2.CcfgValidationError, match="IMAGE_VALID_CONF"):
+            sbl_f2.validate_ccfg(
+                sbl_f2.CC2652P7,
+                bl_config=bl_ok,
+                erase_conf=0x0101,
+                image_valid_conf=bad_ivc,
+                write_protect_words=wp_ok,
+            )
+
+
+def test_f2_sbl_commands_and_framing() -> None:
+    expected_with_data = frozenset(
+        {
+            sbl_f2.SblCommand.GET_STATUS,
+            sbl_f2.SblCommand.CRC32,
+            sbl_f2.SblCommand.GET_CHIP_ID,
+            sbl_f2.SblCommand.MEMORY_READ,
+        }
+    )
+    assert set(sbl_f2.SBL_COMMANDS_WITH_DATA) == expected_with_data
+    assert sbl_f2.SblCommand.DOWNLOAD_CRC.value == 0x2F
+    assert sbl_f2.encode_sync() == b"\x55\x55"
+    assert sbl_f2.encode_packet(sbl_f2.SblCommand.PING) == b"\x03\x20\x20"
+
+    frame = sbl_f2.encode_packet(sbl_f2.SblCommand.SEND_DATA, b"\x01\x02\x03")
+    assert frame == bytes([6, (0x24 + 1 + 2 + 3) & 0xFF, 0x24, 1, 2, 3])
+    payload, consumed = sbl_f2.decode_packet(b"\x00\x00" + frame + b"\x99")
+    assert payload == b"\x24\x01\x02\x03"
+    assert consumed == 2 + len(frame)
+
+    deframer = sbl_f2.SblDeframer()
+    assert deframer.feed(b"\x00" + sbl_f2.encode_packet(sbl_f2.SblStatus.SUCCESS)) == [b"\x40"]
+
+
+def test_has_ihex_eof() -> None:
+    assert sbl_f2.has_ihex_eof(b":020000040000FA\r\n:00000001FF\r\n") is True
+    assert sbl_f2.has_ihex_eof(b":020000040000fa\n:00000001ff\n") is True
+    assert sbl_f2.has_ihex_eof(b":020000040000FA\n") is False
+    assert sbl_f2.has_ihex_eof(b"not-a-record :00000001FF\n") is False
+    assert sbl_f2.has_ihex_eof(b"\xff\xfe:00000001FF\n") is False

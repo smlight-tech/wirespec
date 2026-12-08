@@ -1,0 +1,100 @@
+# Copyright (c) 2026 SMLIGHT
+# SPDX-License-Identifier: Apache-2.0
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wirespec"
+dynamic = ["version"]
+description = "Pure-Python firmware image parsers, silicon memory maps, and bootloader wire framers."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Tim Lunn", email = "tl@smlight.tech" },
+]
+keywords = [
+    "firmware",
+    "bootloader",
+    "sbl",
+    "efr32",
+    "gbl",
+    "esp32",
+    "mcuboot",
+    "ihex",
+    "mcp",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Embedded Systems",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+wirespec-mcp = "wirespec.mcp:main"
+
+[project.urls]
+Homepage = "https://github.com/smlight-tech/wirespec"
+Repository = "https://github.com/smlight-tech/wirespec"
+Issues = "https://github.com/smlight-tech/wirespec/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.4",
+    "mypy>=1.10",
+]
+ci = [
+    { include-group = "dev" },
+    "pytest-cov",
+    "pytest-timeout",
+    "pytest-xdist",
+    "coverage[toml]",
+    "pytest-github-actions-annotate-failures",
+    "pre-commit",
+]
+
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.1.0"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wirespec"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["wirespec"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"

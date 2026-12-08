@@ -1,0 +1,29 @@
+# Copyright (c) 2026 SMLIGHT
+# SPDX-License-Identifier: Apache-2.0
+
+"""Pure-Python firmware image parsers, silicon memory maps, and bootloader wire framers."""
+
+from __future__ import annotations
+
+from importlib.metadata import version
+
+from . import detect, efr32, esp, mcuboot, sbl, sbl_f2
+from .detect import FirmwareFormat, detect_format
+from .sbl import MemoryRegion, SiliconMemoryMap, SiliconProfile
+
+__version__ = version("wirespec")
+
+__all__ = [
+    "FirmwareFormat",
+    "MemoryRegion",
+    "SiliconMemoryMap",
+    "SiliconProfile",
+    "__version__",
+    "detect",
+    "detect_format",
+    "efr32",
+    "esp",
+    "mcuboot",
+    "sbl",
+    "sbl_f2",
+]
