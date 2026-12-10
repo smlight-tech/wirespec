@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from importlib.metadata import version
 
-from . import detect, efr32, esp, mcuboot, sbl, sbl_f2
+from . import detect, efr32, esp, mcuboot, mt, runtime, sbl, sbl_f2, spinel
 from .detect import FirmwareFormat, detect_format
 from .sbl import MemoryRegion, SiliconMemoryMap, SiliconProfile
 
@@ -24,6 +24,9 @@ __all__ = [
     "efr32",
     "esp",
     "mcuboot",
+    "mt",
+    "runtime",
     "sbl",
     "sbl_f2",
+    "spinel",
 ]

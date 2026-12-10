@@ -25,6 +25,9 @@ All definitions are derived from public vendor reference manuals and specificati
   - `parse_mcuboot_header` and `parse_mcuboot_image` (protected/unprotected TLVs and SHA-256 verification)
 - **`wirespec.detect`**: Firmware image container and format detector
   - `detect_format` / `FirmwareFormat` (`gbl3`, `mcuboot`, `mcumgr_zip`, `esp_app`, `esp_full`, `elf`, `ihex`, `raw_bin`)
+- **`wirespec.mt`**: TI Z-Stack Monitor and Test (MT) serial framing (`0xFE` SOF, XOR FCS, `MtDeframer`, `SYS_PING` / `SYS_RESET_*` / MT RPC error codecs)
+- **`wirespec.spinel`**: OpenThread Spinel and HDLC-Lite codec (`0x7E` / `0x7D` escaping, Reflected Kermit CRC-16 `0xF0B8`, packed uint varints, `HdlcDeframer`)
+- **`wirespec.runtime`**: ZeroStack multi-mode runtime selection wire contract (`ZNP` ↔ `OT_RCP` / `Spinel` / `ZR` over `SYS_ZS_CAPS`, `SYS_RUNTIME_SELECT`, `PROP_VENDOR_RUNTIME_CAPS`, and `PROP_VENDOR_RUNTIME_SELECT`)
 - **`wirespec.mcp`** (`wirespec-mcp` / `python -m wirespec.mcp`): Read-only stdio MCP server
   - `detect_format(path)`: Identify image container or binary format from leading headers
   - `inspect_image(path)`: Summarize MCUboot, ESP, GBL3, Intel HEX, ELF, or MCUmgr ZIP metadata

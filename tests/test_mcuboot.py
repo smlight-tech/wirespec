@@ -234,6 +234,10 @@ def test_mcuboot_sha256_verified_flag() -> None:
     assert skipped.sha256 is not None
     assert skipped.sha256_verified is False
 
+    assert mcuboot.McubootTlvMagic.INFO == mcuboot.TLV_INFO_MAGIC
+    assert mcuboot.McubootTlvMagic.PROT_INFO == mcuboot.TLV_PROT_INFO_MAGIC
+    assert mcuboot.parse_mcuboot_image(bytearray(with_sha), verify_sha256=True).sha256_verified is True
+
     no_sha = _make_mcuboot_image(include_sha256=False)
     parsed_no_sha = mcuboot.parse_mcuboot_image(no_sha, verify_sha256=True)
     assert parsed_no_sha.sha256 is None

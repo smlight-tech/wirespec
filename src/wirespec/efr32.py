@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import struct
 import zlib
-from collections.abc import Sequence
+from collections.abc import Buffer, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Protocol
+from typing import Final, Protocol
 
 from .sbl import MemoryRegion
 
@@ -43,10 +43,10 @@ __all__ = [
     "validate_gbl3_for_chip",
 ]
 
-_TAG_HEADER = struct.Struct("<II")
-_U32_LE = struct.Struct("<I")
+_TAG_HEADER: Final = struct.Struct("<II")
+_U32_LE: Final = struct.Struct("<I")
 
-MAX_GBL3_TAGS: int = 4096
+MAX_GBL3_TAGS: Final = 4096
 
 
 class Efr32SpecError(ValueError):
@@ -87,7 +87,7 @@ class Efr32ChipSpec:
         return (MemoryRegion("flash", self.flash_base, self.flash_size),)
 
 
-EFR32MG21_768K = Efr32ChipSpec(
+EFR32MG21_768K: Final = Efr32ChipSpec(
     name="EFR32MG21_768K",
     family="EFR32MG21",
     flash_base=0x00000000,
@@ -96,7 +96,7 @@ EFR32MG21_768K = Efr32ChipSpec(
     bootloader_size=16 * 1024,
 )
 
-EFR32MG21_1024K = Efr32ChipSpec(
+EFR32MG21_1024K: Final = Efr32ChipSpec(
     name="EFR32MG21_1024K",
     family="EFR32MG21",
     flash_base=0x00000000,
@@ -105,7 +105,7 @@ EFR32MG21_1024K = Efr32ChipSpec(
     bootloader_size=16 * 1024,
 )
 
-EFR32MG24_1024K = Efr32ChipSpec(
+EFR32MG24_1024K: Final = Efr32ChipSpec(
     name="EFR32MG24_1024K",
     family="EFR32MG24",
     flash_base=0x08000000,
@@ -114,7 +114,7 @@ EFR32MG24_1024K = Efr32ChipSpec(
     bootloader_size=24 * 1024,
 )
 
-EFR32MG24_1536K = Efr32ChipSpec(
+EFR32MG24_1536K: Final = Efr32ChipSpec(
     name="EFR32MG24_1536K",
     family="EFR32MG24",
     flash_base=0x08000000,
@@ -123,7 +123,7 @@ EFR32MG24_1536K = Efr32ChipSpec(
     bootloader_size=24 * 1024,
 )
 
-EFR32MG26_3200K = Efr32ChipSpec(
+EFR32MG26_3200K: Final = Efr32ChipSpec(
     name="EFR32MG26_3200K",
     family="EFR32MG26",
     flash_base=0x08000000,
@@ -132,11 +132,11 @@ EFR32MG26_3200K = Efr32ChipSpec(
     bootloader_size=24 * 1024,
 )
 
-EFR32MG21 = EFR32MG21_768K
-EFR32MG24 = EFR32MG24_1024K
-EFR32MG26 = EFR32MG26_3200K
+EFR32MG21: Final = EFR32MG21_768K
+EFR32MG24: Final = EFR32MG24_1024K
+EFR32MG26: Final = EFR32MG26_3200K
 
-EFR32_CHIPS: dict[str, Efr32ChipSpec] = {
+EFR32_CHIPS: Final[dict[str, Efr32ChipSpec]] = {
     "EFR32MG21": EFR32MG21,
     "EFR32MG21_768K": EFR32MG21_768K,
     "EFR32MG21_1024K": EFR32MG21_1024K,
@@ -185,11 +185,11 @@ class Gbl3TagId(IntEnum):
     END = 0xFC0404FC
 
 
-FORBIDDEN_APP_TAG_IDS: frozenset[Gbl3TagId] = frozenset({Gbl3TagId.BOOTLOADER, Gbl3TagId.SE_UPGRADE})
+FORBIDDEN_APP_TAG_IDS: Final[frozenset[Gbl3TagId]] = frozenset({Gbl3TagId.BOOTLOADER, Gbl3TagId.SE_UPGRADE})
 
-_UNCOMPRESSED_PROGRAM_TAG_IDS: frozenset[Gbl3TagId] = frozenset({Gbl3TagId.PROG, Gbl3TagId.ERASEPROG})
-_COMPRESSED_PROGRAM_TAG_IDS: frozenset[Gbl3TagId] = frozenset({Gbl3TagId.PROG_LZ4, Gbl3TagId.PROG_LZMA})
-_PROGRAM_TAG_IDS: frozenset[Gbl3TagId] = _UNCOMPRESSED_PROGRAM_TAG_IDS | _COMPRESSED_PROGRAM_TAG_IDS
+_UNCOMPRESSED_PROGRAM_TAG_IDS: Final[frozenset[Gbl3TagId]] = frozenset({Gbl3TagId.PROG, Gbl3TagId.ERASEPROG})
+_COMPRESSED_PROGRAM_TAG_IDS: Final[frozenset[Gbl3TagId]] = frozenset({Gbl3TagId.PROG_LZ4, Gbl3TagId.PROG_LZMA})
+_PROGRAM_TAG_IDS: Final[frozenset[Gbl3TagId]] = _UNCOMPRESSED_PROGRAM_TAG_IDS | _COMPRESSED_PROGRAM_TAG_IDS
 
 
 @dataclass(frozen=True)
@@ -207,22 +207,24 @@ class GblTagProtocol(Protocol):
     def tag_id(self) -> int: ...
 
 
-def parse_gbl3_tags(data: bytes, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[Gbl3Tag, ...]:
+def parse_gbl3_tags(data: Buffer, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[Gbl3Tag, ...]:
     """Parse and CRC-validate a GBLv3 container into its ordered tag sequence."""
     if isinstance(max_tags, bool) or max_tags < 1:
         raise GblValidationError(f"max_tags must be a positive integer, got {max_tags!r}")
-    if len(data) < _TAG_HEADER.size:
-        raise GblValidationError(f"GBL3 image too short: {len(data)} bytes")
+
+    mv = memoryview(data).cast("B")
+    total = len(mv)
+    if total < _TAG_HEADER.size:
+        raise GblValidationError(f"GBL3 image too short: {total} bytes")
 
     tags: list[Gbl3Tag] = []
     pos = 0
-    total = len(data)
 
     while pos < total:
         if pos + _TAG_HEADER.size > total:
             raise GblValidationError(f"truncated GBL3 tag header at offset 0x{pos:X} ({total - pos} bytes remaining)")
 
-        tag_id, length = _TAG_HEADER.unpack_from(data, pos)
+        tag_id, length = _TAG_HEADER.unpack_from(mv, pos)
         payload_start = pos + _TAG_HEADER.size
         payload_end = payload_start + length
         if payload_end > total:
@@ -231,7 +233,7 @@ def parse_gbl3_tags(data: bytes, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[Gbl3
                 f"needs {length} bytes, only {total - payload_start} available"
             )
 
-        payload = data[payload_start:payload_end]
+        payload = bytes(mv[payload_start:payload_end])
 
         if not tags and tag_id != Gbl3TagId.HEADER:
             raise GblValidationError(f"first GBL3 tag must be HEADER (0x{Gbl3TagId.HEADER:08X}), got 0x{tag_id:08X}")
@@ -245,7 +247,7 @@ def parse_gbl3_tags(data: bytes, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[Gbl3
             if length != 4:
                 raise GblValidationError(f"GBL3 END tag must carry 4-byte CRC-32, got {length} bytes")
 
-            trailing = data[pos:]
+            trailing = mv[pos:]
             if trailing and any(b != 0xFF for b in trailing):
                 raise GblValidationError(
                     f"GBL3 END tag at offset 0x{payload_start - _TAG_HEADER.size:X} "
@@ -253,7 +255,7 @@ def parse_gbl3_tags(data: bytes, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[Gbl3
                 )
 
             (stored_crc,) = _U32_LE.unpack(payload)
-            expected_crc = zlib.crc32(data[: pos - 4]) & 0xFFFFFFFF
+            expected_crc = zlib.crc32(mv[: pos - 4]) & 0xFFFFFFFF
             if stored_crc != expected_crc:
                 raise GblValidationError(f"GBL3 CRC-32 mismatch: expected 0x{expected_crc:08X}, got 0x{stored_crc:08X}")
 
@@ -277,14 +279,10 @@ def _extract_program_window(tag: Gbl3Tag | GblTagProtocol, tag_id: int) -> tuple
 
     address_obj: object = getattr(tag, "address", None)
     data_obj: object = getattr(tag, "data", None)
-    if (
-        not isinstance(address_obj, int)
-        or isinstance(address_obj, bool)
-        or not isinstance(data_obj, (bytes, bytearray))
-    ):
+    if not isinstance(address_obj, int) or isinstance(address_obj, bool) or not isinstance(data_obj, Buffer):
         raise GblValidationError(f"program tag 0x{tag_id:08X} must expose Gbl3Tag.payload or pygbl (.address, .data)")
 
-    return address_obj, len(data_obj)
+    return address_obj, len(memoryview(data_obj).cast("B"))
 
 
 @dataclass(frozen=True)
@@ -304,7 +302,7 @@ class Gbl3ValidationReport:
 
 
 def validate_gbl3_for_chip(
-    tags_or_bytes: bytes | Sequence[Gbl3Tag | GblTagProtocol],
+    tags_or_bytes: Buffer | Sequence[Gbl3Tag | GblTagProtocol],
     chip: Efr32ChipSpec,
     *,
     allow_bootloader: bool = False,
@@ -320,9 +318,9 @@ def validate_gbl3_for_chip(
     if isinstance(max_tags, bool) or max_tags < 1:
         raise GblValidationError(f"max_tags must be a positive integer, got {max_tags!r}")
 
-    crc32_verified = isinstance(tags_or_bytes, bytes)
+    crc32_verified = isinstance(tags_or_bytes, Buffer)
     tags: Sequence[Gbl3Tag | GblTagProtocol]
-    if isinstance(tags_or_bytes, bytes):
+    if isinstance(tags_or_bytes, Buffer):
         tags = parse_gbl3_tags(tags_or_bytes, max_tags=max_tags)
     else:
         if len(tags_or_bytes) > max_tags:
@@ -408,7 +406,7 @@ def validate_gbl3_for_chip(
 
 
 def inspect_gbl3_for_chip(
-    tags_or_bytes: bytes | Sequence[Gbl3Tag | GblTagProtocol],
+    tags_or_bytes: Buffer | Sequence[Gbl3Tag | GblTagProtocol],
     chip: Efr32ChipSpec,
     *,
     allow_bootloader: bool = False,

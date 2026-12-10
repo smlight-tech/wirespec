@@ -89,9 +89,16 @@ def test_chip_specs_and_lookups() -> None:
 
 
 def test_register_decoders() -> None:
+    assert sbl_f2.Fcfg1Offset.MISC_CONF_1 == sbl_f2.FCFG1_MISC_CONF_1_OFFSET
+    assert sbl_f2.Fcfg1Offset.USER_ID == sbl_f2.FCFG1_USER_ID_OFFSET
+    assert sbl_f2.Fcfg1Offset.MAC_15_4_0 == sbl_f2.FCFG1_MAC_15_4_0_OFFSET
+    assert sbl_f2.Fcfg1Offset.MAC_15_4_1 == sbl_f2.FCFG1_MAC_15_4_1_OFFSET
+    assert sbl_f2.Fcfg1Offset.ICEPICK_DEVICE_ID == sbl_f2.FCFG1_ICEPICK_DEVICE_ID_OFFSET
+
     ice_from_int = sbl_f2.decode_icepick_device_id(0x3BB4102F)
     ice_from_bytes = sbl_f2.decode_icepick_device_id(b"\x2f\x10\xb4\x3b")
     assert ice_from_int == ice_from_bytes
+    assert sbl_f2.decode_icepick_device_id(bytearray(b"\x2f\x10\xb4\x3b")) == ice_from_int
     assert ice_from_int == sbl_f2.IcepickDeviceId(manufacturer_id=0x02F, wafer_id=0xBB41, pg_rev=3)
 
     ice_m33 = sbl_f2.decode_icepick_device_id(0x1BB7802F)
@@ -269,6 +276,7 @@ def test_f2_sbl_commands_and_framing() -> None:
 
 def test_has_ihex_eof() -> None:
     assert sbl_f2.has_ihex_eof(b":020000040000FA\r\n:00000001FF\r\n") is True
+    assert sbl_f2.has_ihex_eof(bytearray(b":020000040000FA\r\n:00000001FF\r\n")) is True
     assert sbl_f2.has_ihex_eof(b":020000040000fa\n:00000001ff\n") is True
     assert sbl_f2.has_ihex_eof(b":020000040000FA\n") is False
     assert sbl_f2.has_ihex_eof(b"not-a-record :00000001FF\n") is False

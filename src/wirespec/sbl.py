@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Buffer
 from dataclasses import dataclass
-from typing import Protocol, SupportsInt, runtime_checkable
+from typing import Final, Protocol, SupportsInt, runtime_checkable
 
 __all__ = [
     "SBL_ACK",
@@ -28,12 +29,12 @@ __all__ = [
     "sbl_checksum",
 ]
 
-SBL_SYNC: bytes = b"\x55\x55"
-SBL_ACK: bytes = b"\x00\xcc"
-SBL_NACK: bytes = b"\x00\x33"
+SBL_SYNC: Final = b"\x55\x55"
+SBL_ACK: Final = b"\x00\xcc"
+SBL_NACK: Final = b"\x00\x33"
 
-SBL_MAX_DATA_BYTES: int = 252
-SBL_MAX_PACKET_SIZE: int = 255
+SBL_MAX_DATA_BYTES: Final = 252
+SBL_MAX_PACKET_SIZE: Final = 255
 
 
 class SblError(ValueError):
@@ -44,7 +45,7 @@ class SblPacketError(SblError):
     """Invalid or malformed SBL wire frame."""
 
 
-def sbl_checksum(payload: bytes | bytearray | memoryview) -> int:
+def sbl_checksum(payload: Buffer) -> int:
     """Compute the 8-bit modulo-256 SBL checksum over a packet body."""
     return sum(memoryview(payload).cast("B")) & 0xFF
 
@@ -54,7 +55,7 @@ def encode_sync() -> bytes:
     return SBL_SYNC
 
 
-def encode_packet(cmd: SupportsInt, payload: bytes | bytearray | memoryview = b"") -> bytes:
+def encode_packet(cmd: SupportsInt, payload: Buffer = b"") -> bytes:
     """Encode an opcode-agnostic SBL frame: [size, checksum, opcode, *payload]."""
     if isinstance(cmd, bool):
         raise SblPacketError("SBL command opcode must be an integer, got bool")
@@ -73,7 +74,7 @@ def encode_packet(cmd: SupportsInt, payload: bytes | bytearray | memoryview = b"
     return bytes([size, sbl_checksum(body)]) + body
 
 
-def decode_packet(buf: bytes | bytearray | memoryview) -> tuple[bytes, int]:
+def decode_packet(buf: Buffer) -> tuple[bytes, int]:
     """Decode one SBL frame from buf, skipping leading 0x00 filler bytes.
 
     Returns (payload, consumed_bytes).
@@ -112,7 +113,7 @@ class SblDeframer:
         """Clear any buffered partial frame bytes."""
         self._buf.clear()
 
-    def feed(self, data: bytes | bytearray | memoryview) -> list[bytes]:
+    def feed(self, data: Buffer) -> list[bytes]:
         """Append incoming wire bytes and return all decoded valid payloads."""
         self._buf.extend(memoryview(data).cast("B"))
         frames: list[bytes] = []

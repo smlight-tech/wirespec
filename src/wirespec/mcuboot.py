@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import struct
+from collections.abc import Buffer
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import Final
 
 __all__ = [
     "MCUBOOT_HEADER_SIZE",
@@ -23,20 +25,29 @@ __all__ = [
     "McubootHeader",
     "McubootImage",
     "McubootTlv",
+    "McubootTlvMagic",
     "McubootTlvType",
     "McubootVersion",
     "parse_mcuboot_header",
     "parse_mcuboot_image",
 ]
 
-MCUBOOT_MAGIC: int = 0x96F3B83D
-MCUBOOT_HEADER_SIZE: int = 32
-_HEADER_STRUCT = struct.Struct("<IIHHIIBBHI4s")
+MCUBOOT_MAGIC: Final = 0x96F3B83D
+MCUBOOT_HEADER_SIZE: Final = 32
+_HEADER_STRUCT: Final = struct.Struct("<IIHHIIBBHI4s")
 
-TLV_INFO_MAGIC: int = 0x6907
-TLV_PROT_INFO_MAGIC: int = 0x6908
-_TLV_INFO_STRUCT = struct.Struct("<HH")
-_TLV_ENTRY_STRUCT = struct.Struct("<HH")
+
+class McubootTlvMagic(IntEnum):
+    """MCUboot TLV area magic identifiers."""
+
+    INFO = 0x6907
+    PROT_INFO = 0x6908
+
+
+TLV_INFO_MAGIC: Final = McubootTlvMagic.INFO
+TLV_PROT_INFO_MAGIC: Final = McubootTlvMagic.PROT_INFO
+_TLV_INFO_STRUCT: Final = struct.Struct("<HH")
+_TLV_ENTRY_STRUCT: Final = struct.Struct("<HH")
 
 
 class McubootTlvType(IntEnum):
@@ -112,7 +123,7 @@ class McubootImage:
     sha256_verified: bool = False
 
 
-def _as_bytes_view(data: bytes | memoryview) -> memoryview:
+def _as_bytes_view(data: Buffer) -> memoryview:
     return memoryview(data).cast("B")
 
 
@@ -145,7 +156,7 @@ def _parse_tlv_entries(
     return tuple(entries)
 
 
-def parse_mcuboot_header(data: bytes | memoryview) -> McubootHeader:
+def parse_mcuboot_header(data: Buffer) -> McubootHeader:
     """Parse and validate the leading 32-byte MCUboot image header."""
     mv = _as_bytes_view(data)
     if len(mv) < MCUBOOT_HEADER_SIZE:
@@ -171,7 +182,7 @@ def parse_mcuboot_header(data: bytes | memoryview) -> McubootHeader:
     )
 
 
-def parse_mcuboot_image(data: bytes | memoryview, *, verify_sha256: bool = True) -> McubootImage:
+def parse_mcuboot_image(data: Buffer, *, verify_sha256: bool = True) -> McubootImage:
     """Parse an MCUboot image, its protected/unprotected TLVs, and optionally verify SHA-256."""
     mv = _as_bytes_view(data)
     header = parse_mcuboot_header(mv)

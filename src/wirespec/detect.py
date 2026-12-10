@@ -11,7 +11,9 @@ import lzma
 import struct
 import zipfile
 import zlib
+from collections.abc import Buffer
 from enum import StrEnum
+from typing import Final
 
 from .efr32 import Gbl3TagId
 from .esp import APP_DESC_MAGIC, ESP_IMAGE_MAGIC
@@ -23,29 +25,29 @@ __all__ = [
     "detect_format",
 ]
 
-ESP_IMAGE_CHIP_IDS: frozenset[int] = frozenset({0, 2, 5, 9, 12, 13, 16, 18, 20, 23, 25, 28, 31, 32})
+ESP_IMAGE_CHIP_IDS: Final[frozenset[int]] = frozenset({0, 2, 5, 9, 12, 13, 16, 18, 20, 23, 25, 28, 31, 32})
 
-_GBL3_MAGIC_LE = struct.pack("<I", Gbl3TagId.HEADER)
-_MCUBOOT_MAGIC_LE = struct.pack("<I", MCUBOOT_MAGIC)
+_GBL3_MAGIC_LE: Final = struct.pack("<I", Gbl3TagId.HEADER)
+_MCUBOOT_MAGIC_LE: Final = struct.pack("<I", MCUBOOT_MAGIC)
 
-_U16_LE = struct.Struct("<H")
-_U32_LE = struct.Struct("<I")
+_U16_LE: Final = struct.Struct("<H")
+_U32_LE: Final = struct.Struct("<I")
 
-_MAX_MANIFEST_BYTES = 1_048_576
-_MAX_ZIP_ENTRIES = 1024
-_MAX_ZIP_CD_BYTES = 1_048_576
-_MAX_ZIP_COMMENT = 65_535
-_MAX_JSON_DEPTH = 32
+_MAX_MANIFEST_BYTES: Final = 1_048_576
+_MAX_ZIP_ENTRIES: Final = 1024
+_MAX_ZIP_CD_BYTES: Final = 1_048_576
+_MAX_ZIP_COMMENT: Final = 65_535
+_MAX_JSON_DEPTH: Final = 32
 
-_ZIP_EOCD_STRUCT = struct.Struct("<4sHHHHIIH")
-_ZIP64_LOCATOR_STRUCT = struct.Struct("<4sIQI")
-_ZIP64_EOCD_STRUCT = struct.Struct("<4sQHHIIQQQQ")
-_ZIP_CD_LENS = struct.Struct("<HHH")
+_ZIP_EOCD_STRUCT: Final = struct.Struct("<4sHHHHIIH")
+_ZIP64_LOCATOR_STRUCT: Final = struct.Struct("<4sIQI")
+_ZIP64_EOCD_STRUCT: Final = struct.Struct("<4sQHHIIQQQQ")
+_ZIP_CD_LENS: Final = struct.Struct("<HHH")
 
-_ASCII_WS_BYTES = frozenset({0x20, 0x09, 0x0D, 0x0A})
-_IHEX_RECORD_TYPES = frozenset({0, 1, 2, 3, 4, 5})
+_ASCII_WS_BYTES: Final[frozenset[int]] = frozenset({0x20, 0x09, 0x0D, 0x0A})
+_IHEX_RECORD_TYPES: Final[frozenset[int]] = frozenset({0, 1, 2, 3, 4, 5})
 
-_ZIP_ERRORS = (
+_ZIP_ERRORS: Final = (
     zipfile.BadZipFile,
     OSError,
     UnicodeDecodeError,
@@ -105,12 +107,12 @@ def _loads_json_bounded(text: str, *, max_depth: int = _MAX_JSON_DEPTH) -> objec
 
 
 def _validate_zip_directory_bounds(
-    data: bytes | memoryview,
+    data: Buffer,
     *,
     max_entries: int = _MAX_ZIP_ENTRIES,
     max_cd_bytes: int = _MAX_ZIP_CD_BYTES,
 ) -> None:
-    mv = data if isinstance(data, memoryview) else memoryview(data)
+    mv = memoryview(data).cast("B")
     total_len = len(mv)
     tail_start = max(0, total_len - (_MAX_ZIP_COMMENT + 22))
     tail = bytes(mv[tail_start:])
@@ -265,7 +267,7 @@ def _is_ihex(mv: memoryview) -> bool:
     return len(rec) == rec[0] + 5 and rec[3] in _IHEX_RECORD_TYPES and (sum(rec) & 0xFF) == 0
 
 
-def detect_format(data: bytes | memoryview) -> FirmwareFormat:
+def detect_format(data: Buffer) -> FirmwareFormat:
     """Identify firmware image or archive format from its leading headers."""
     mv = memoryview(data).cast("B")
     head4 = bytes(mv[:4])

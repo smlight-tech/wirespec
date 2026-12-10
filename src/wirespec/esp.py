@@ -13,8 +13,10 @@ import hashlib
 import itertools
 import struct
 import zlib
+from collections.abc import Buffer
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Final
 
 __all__ = [
     "APP_DESC_MAGIC",
@@ -52,24 +54,24 @@ __all__ = [
     "valid_ota_entries",
 ]
 
-PARTITION_TABLE_OFFSET: int = 0x8000
-PARTITION_TABLE_SIZE: int = 0xC00
-ENTRY_SIZE: int = 32
-ENTRY_MAGIC: int = 0x50AA
-MD5_MAGIC: int = 0xEBEB
-SECTOR_SIZE: int = 0x1000
+PARTITION_TABLE_OFFSET: Final = 0x8000
+PARTITION_TABLE_SIZE: Final = 0xC00
+ENTRY_SIZE: Final = 32
+ENTRY_MAGIC: Final = 0x50AA
+MD5_MAGIC: Final = 0xEBEB
+SECTOR_SIZE: Final = 0x1000
 
-_PART_ENTRY = struct.Struct("<HBBII16sI")
+_PART_ENTRY: Final = struct.Struct("<HBBII16sI")
 
-ERASED_SEQ: int = 0xFFFFFFFF
+ERASED_SEQ: Final = 0xFFFFFFFF
 
-_OTA_ENTRY = struct.Struct("<I20sII")
-_U32_LE = struct.Struct("<I")
+_OTA_ENTRY: Final = struct.Struct("<I20sII")
+_U32_LE: Final = struct.Struct("<I")
 
-ESP_IMAGE_MAGIC: int = 0xE9
-APP_DESC_OFFSET: int = 0x20
-APP_DESC_MAGIC: int = 0xABCD5432
-BOOTLOADER_DESC_MAGIC: int = 0x50
+ESP_IMAGE_MAGIC: Final = 0xE9
+APP_DESC_OFFSET: Final = 0x20
+APP_DESC_MAGIC: Final = 0xABCD5432
+BOOTLOADER_DESC_MAGIC: Final = 0x50
 
 
 class EspSpecError(ValueError):
@@ -226,17 +228,18 @@ class PartitionTable:
         return self.partitions == other.partitions
 
 
-def parse_partition_table(data: bytes) -> PartitionTable:
+def parse_partition_table(data: Buffer) -> PartitionTable:
     """Parse and validate an ESP-IDF binary partition table blob."""
-    if len(data) < ENTRY_SIZE:
-        raise PartitionTableSpecError(f"partition table data too short: {len(data)} bytes")
+    mv = memoryview(data).cast("B")
+    if len(mv) < ENTRY_SIZE:
+        raise PartitionTableSpecError(f"partition table data too short: {len(mv)} bytes")
 
     partitions: list[Partition] = []
     md5_checked = False
-    limit = min(len(data), PARTITION_TABLE_SIZE) - ENTRY_SIZE + 1
+    limit = min(len(mv), PARTITION_TABLE_SIZE) - ENTRY_SIZE + 1
 
     for pos in range(0, limit, ENTRY_SIZE):
-        raw = data[pos : pos + ENTRY_SIZE]
+        raw = bytes(mv[pos : pos + ENTRY_SIZE])
         if raw == b"\xff" * ENTRY_SIZE:
             break
 
@@ -245,7 +248,7 @@ def parse_partition_table(data: bytes) -> PartitionTable:
             if md5_checked:
                 raise PartitionTableSpecError("partition table contains duplicate MD5 entry")
             expected = raw[16:32]
-            if hashlib.md5(data[:pos]).digest() != expected:
+            if hashlib.md5(mv[:pos]).digest() != expected:
                 raise PartitionTableSpecError("partition table MD5 does not match its entries")
             md5_checked = True
             continue
@@ -304,8 +307,8 @@ class OtaState(IntEnum):
     UNDEFINED = 0xFFFFFFFF
 
 
-CONFIRMED_OTA_STATES: frozenset[OtaState] = frozenset({OtaState.VALID, OtaState.UNDEFINED})
-UNCONFIRMED_OTA_STATES: frozenset[OtaState] = frozenset({OtaState.NEW, OtaState.PENDING_VERIFY})
+CONFIRMED_OTA_STATES: Final[frozenset[OtaState]] = frozenset({OtaState.VALID, OtaState.UNDEFINED})
+UNCONFIRMED_OTA_STATES: Final[frozenset[OtaState]] = frozenset({OtaState.NEW, OtaState.PENDING_VERIFY})
 
 
 @dataclass(frozen=True)
@@ -325,9 +328,11 @@ def otadata_crc(seq: int) -> int:
     return zlib.crc32(_U32_LE.pack(seq), 0xFFFFFFFF)
 
 
-def _check_otadata_size(data: bytes) -> None:
-    if len(data) < 2 * SECTOR_SIZE:
-        raise OtaDataSpecError(f"otadata must contain at least 2 sectors ({2 * SECTOR_SIZE} bytes), got {len(data)}")
+def _check_otadata_size(data: Buffer) -> memoryview:
+    mv = memoryview(data).cast("B")
+    if len(mv) < 2 * SECTOR_SIZE:
+        raise OtaDataSpecError(f"otadata must contain at least 2 sectors ({2 * SECTOR_SIZE} bytes), got {len(mv)}")
+    return mv
 
 
 def _contiguous_ota_slots(table: PartitionTable) -> tuple[Partition, ...]:
@@ -343,9 +348,9 @@ def _contiguous_ota_slots(table: PartitionTable) -> tuple[Partition, ...]:
     return slots
 
 
-def valid_ota_entries(data: bytes, *, rollback_enabled: bool = False) -> list[OtaEntry]:
+def valid_ota_entries(data: Buffer, *, rollback_enabled: bool = False) -> list[OtaEntry]:
     """Return active, CRC-valid entries from the two otadata sectors."""
-    _check_otadata_size(data)
+    mv = _check_otadata_size(data)
 
     ignored_states: set[int] = {OtaState.INVALID, OtaState.ABORTED}
     if rollback_enabled:
@@ -353,7 +358,7 @@ def valid_ota_entries(data: bytes, *, rollback_enabled: bool = False) -> list[Ot
 
     entries: list[OtaEntry] = []
     for sector in (0, 1):
-        seq, _, state, crc = _OTA_ENTRY.unpack_from(data, sector * SECTOR_SIZE)
+        seq, _, state, crc = _OTA_ENTRY.unpack_from(mv, sector * SECTOR_SIZE)
         if seq in (0, ERASED_SEQ) or crc != otadata_crc(seq):
             continue
 
@@ -365,7 +370,7 @@ def valid_ota_entries(data: bytes, *, rollback_enabled: bool = False) -> list[Ot
     return entries
 
 
-def confirmed_ota_entries(data: bytes, *, rollback_enabled: bool = False) -> list[OtaEntry]:
+def confirmed_ota_entries(data: Buffer, *, rollback_enabled: bool = False) -> list[OtaEntry]:
     """Return valid otadata entries whose state is confirmed (VALID or UNDEFINED)."""
     return [
         entry
@@ -374,7 +379,7 @@ def confirmed_ota_entries(data: bytes, *, rollback_enabled: bool = False) -> lis
     ]
 
 
-def running_slot(table: PartitionTable, otadata: bytes, *, rollback_enabled: bool = False) -> Partition:
+def running_slot(table: PartitionTable, otadata: Buffer, *, rollback_enabled: bool = False) -> Partition:
     """Return the application slot selected by the ESP-IDF bootloader."""
     _check_otadata_size(otadata)
 
@@ -387,7 +392,7 @@ def running_slot(table: PartitionTable, otadata: bytes, *, rollback_enabled: boo
     return slots[(newest.seq - 1) % len(slots)]
 
 
-def target_slot(table: PartitionTable, otadata: bytes, *, rollback_enabled: bool = False) -> Partition:
+def target_slot(table: PartitionTable, otadata: Buffer, *, rollback_enabled: bool = False) -> Partition:
     """Choose the safe OTA write target slot while preserving rollback safety."""
     _check_otadata_size(otadata)
     slots = _contiguous_ota_slots(table)
@@ -411,7 +416,7 @@ def target_slot(table: PartitionTable, otadata: bytes, *, rollback_enabled: bool
 
 def select_slot(
     table: PartitionTable,
-    otadata: bytes,
+    otadata: Buffer,
     target: Partition,
     state: OtaState,
     *,
@@ -463,22 +468,23 @@ class AppDescription:
     idf_version: str
 
 
-def _cstr(raw: bytes) -> str:
-    return raw.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+def _cstr(raw: Buffer) -> str:
+    return bytes(memoryview(raw).cast("B")).split(b"\x00", 1)[0].decode("utf-8", errors="replace")
 
 
-def parse_app_description(data: bytes) -> AppDescription:
+def parse_app_description(data: Buffer) -> AppDescription:
     """Parse esp_app_desc_t from the start of an ESP-IDF application image."""
+    mv = memoryview(data).cast("B")
     min_len = APP_DESC_OFFSET + 144
-    if len(data) < min_len:
-        raise AppDescSpecError(f"application image too short for esp_app_desc_t: {len(data)} bytes (need >= {min_len})")
+    if len(mv) < min_len:
+        raise AppDescSpecError(f"application image too short for esp_app_desc_t: {len(mv)} bytes (need >= {min_len})")
 
-    if data[0] != ESP_IMAGE_MAGIC:
-        raise AppDescSpecError(f"not an ESP image: first byte 0x{data[0]:02X}, expected 0x{ESP_IMAGE_MAGIC:02X}")
+    if mv[0] != ESP_IMAGE_MAGIC:
+        raise AppDescSpecError(f"not an ESP image: first byte 0x{mv[0]:02X}, expected 0x{ESP_IMAGE_MAGIC:02X}")
 
-    (desc_magic,) = _U32_LE.unpack_from(data, APP_DESC_OFFSET)
+    (desc_magic,) = _U32_LE.unpack_from(mv, APP_DESC_OFFSET)
     if desc_magic != APP_DESC_MAGIC:
-        if data[APP_DESC_OFFSET] == BOOTLOADER_DESC_MAGIC:
+        if mv[APP_DESC_OFFSET] == BOOTLOADER_DESC_MAGIC:
             raise AppDescSpecError("image is an ESP bootloader, not an application")
         raise AppDescSpecError(
             f"missing esp_app_desc_t magic at 0x{APP_DESC_OFFSET:X}: "
@@ -487,9 +493,9 @@ def parse_app_description(data: bytes) -> AppDescription:
 
     d = APP_DESC_OFFSET
     return AppDescription(
-        version=_cstr(data[d + 16 : d + 48]),
-        project_name=_cstr(data[d + 48 : d + 80]),
-        compile_time=_cstr(data[d + 80 : d + 96]),
-        compile_date=_cstr(data[d + 96 : d + 112]),
-        idf_version=_cstr(data[d + 112 : d + 144]),
+        version=_cstr(mv[d + 16 : d + 48]),
+        project_name=_cstr(mv[d + 48 : d + 80]),
+        compile_time=_cstr(mv[d + 80 : d + 96]),
+        compile_date=_cstr(mv[d + 96 : d + 112]),
+        idf_version=_cstr(mv[d + 112 : d + 144]),
     )

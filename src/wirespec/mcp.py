@@ -20,7 +20,7 @@ import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Final, TextIO
 
 from . import __version__
 from .detect import FirmwareFormat, _loads_json_bounded, _validate_zip_directory_bounds, detect_format
@@ -65,24 +65,24 @@ __all__ = [
     "serve",
 ]
 
-ENV_ALLOWED_ROOTS: str = "WIRESPEC_ALLOWED_ROOTS"
-SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26", "2024-11-05")
-DEFAULT_PROTOCOL_VERSION: str = SUPPORTED_PROTOCOL_VERSIONS[0]
+ENV_ALLOWED_ROOTS: Final = "WIRESPEC_ALLOWED_ROOTS"
+SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2025-06-18", "2025-03-26", "2024-11-05")
+DEFAULT_PROTOCOL_VERSION: Final = SUPPORTED_PROTOCOL_VERSIONS[0]
 
-_MAX_FILE_BYTES: int = 64 * 1024 * 1024
-_MAX_ZIP_MANIFEST_BYTES: int = 1_048_576
-_MAX_ZIP_ENTRIES: int = 1024
-_MAX_LINE_BYTES: int = 1_048_576
-_MAX_IHEX_RECORDS: int = 500_000
-_MAX_IHEX_SEGMENTS: int = 4096
+_MAX_FILE_BYTES: Final = 64 * 1024 * 1024
+_MAX_ZIP_MANIFEST_BYTES: Final = 1_048_576
+_MAX_ZIP_ENTRIES: Final = 1024
+_MAX_LINE_BYTES: Final = 1_048_576
+_MAX_IHEX_RECORDS: Final = 500_000
+_MAX_IHEX_SEGMENTS: Final = 4096
 
-_U16_LE = struct.Struct("<H")
-_U32_LE = struct.Struct("<I")
-_ESP_COMMON_HDR = struct.Struct("<BBBBI")
-_ELF_HDR_LE = struct.Struct("<HH")
-_ELF_HDR_BE = struct.Struct(">HH")
+_U16_LE: Final = struct.Struct("<H")
+_U32_LE: Final = struct.Struct("<I")
+_ESP_COMMON_HDR: Final = struct.Struct("<BBBBI")
+_ELF_HDR_LE: Final = struct.Struct("<HH")
+_ELF_HDR_BE: Final = struct.Struct(">HH")
 
-_GBL3_PROGRAM_TAG_IDS: frozenset[int] = frozenset(
+_GBL3_PROGRAM_TAG_IDS: Final[frozenset[int]] = frozenset(
     {
         Gbl3TagId.PROG,
         Gbl3TagId.ERASEPROG,
@@ -99,7 +99,7 @@ class _EspProfileSpec:
     bootloader_offset: int
 
 
-_ESP_PROFILES: dict[str, _EspProfileSpec] = {
+_ESP_PROFILES: Final[dict[str, _EspProfileSpec]] = {
     "ESP32": _EspProfileSpec("ESP32", chip_id=0, bootloader_offset=0x1000),
     "ESP32-S2": _EspProfileSpec("ESP32-S2", chip_id=2, bootloader_offset=0x1000),
     "ESP32-C3": _EspProfileSpec("ESP32-C3", chip_id=5, bootloader_offset=0x0000),
@@ -108,7 +108,7 @@ _ESP_PROFILES: dict[str, _EspProfileSpec] = {
     "ESP32-H2": _EspProfileSpec("ESP32-H2", chip_id=16, bootloader_offset=0x0000),
 }
 
-_ESP_CHIP_NAMES_BY_ID: dict[int, str] = {
+_ESP_CHIP_NAMES_BY_ID: Final[dict[int, str]] = {
     0: "ESP32",
     2: "ESP32-S2",
     5: "ESP32-C3",
@@ -119,8 +119,8 @@ _ESP_CHIP_NAMES_BY_ID: dict[int, str] = {
     18: "ESP32-P4",
 }
 
-_EFR32_PROFILES_UPPER: dict[str, str] = {name.upper(): name for name in EFR32_CHIPS}
-_TI_PROFILES_UPPER: dict[str, str] = {name.upper(): name for name in TI_CHIPS_BY_NAME}
+_EFR32_PROFILES_UPPER: Final[dict[str, str]] = {name.upper(): name for name in EFR32_CHIPS}
+_TI_PROFILES_UPPER: Final[dict[str, str]] = {name.upper(): name for name in TI_CHIPS_BY_NAME}
 
 
 class _JsonRpcError(Exception):
@@ -1046,7 +1046,7 @@ def _call_sbl_frame_decode(args: dict[str, object], _allowed_roots: tuple[Path, 
 
 _ToolHandler = Callable[[dict[str, object], tuple[Path, ...]], dict[str, object]]
 
-_TOOL_HANDLERS: dict[str, _ToolHandler] = {
+_TOOL_HANDLERS: Final[dict[str, _ToolHandler]] = {
     "detect_format": _call_detect_format,
     "inspect_image": _call_inspect_image,
     "validate_memory_map": _call_validate_memory_map,
@@ -1054,7 +1054,7 @@ _TOOL_HANDLERS: dict[str, _ToolHandler] = {
     "sbl_frame_decode": _call_sbl_frame_decode,
 }
 
-_TOOL_SCHEMAS: tuple[dict[str, object], ...] = (
+_TOOL_SCHEMAS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "detect_format",
         "description": "Detect firmware container or binary image format from leading headers (read-only).",

@@ -365,6 +365,8 @@ def test_app_description() -> None:
     )
 
     desc = esp.parse_app_description(bytes(app_header))
+    assert esp.parse_app_description(app_header) == desc
+    assert esp.parse_app_description(memoryview(app_header)) == desc
     assert desc == esp.AppDescription(
         version="v3.5.0",
         project_name="my-firmware",

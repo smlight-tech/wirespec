@@ -312,3 +312,6 @@ def test_inspect_gbl3_reports_integrity_and_unchecked_extents() -> None:
     seq_report = efr32.inspect_gbl3_for_chip(efr32.parse_gbl3_tags(raw_plain), mg24)
     assert seq_report.crc32_verified is False
     assert "container_crc32" in seq_report.unchecked
+
+    assert efr32.inspect_gbl3_for_chip(bytearray(raw_plain), mg24) == plain_report
+    assert efr32.inspect_gbl3_for_chip(memoryview(raw_plain), mg24) == plain_report

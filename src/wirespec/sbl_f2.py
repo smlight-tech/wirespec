@@ -8,9 +8,10 @@ Derived from public TI Technical Reference Manuals SWCU185, SWCU194, and SWRA466
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Buffer, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import Final
 
 from .sbl import (
     SBL_ACK,
@@ -58,6 +59,7 @@ __all__ = [
     "CcfgValidationError",
     "EraseConf",
     "EraseConf1",
+    "Fcfg1Offset",
     "IcepickDeviceId",
     "MemoryRegion",
     "SblCommand",
@@ -122,12 +124,12 @@ class SblStatus(IntEnum):
     FLASH_FAIL = 0x44
 
 
-SBL_MAX_READ_WORDS: int = 63
-SBL_MAX_READ_BYTES_8BIT: int = 253
-SBL_CRC32_MIN_BYTES: int = 9
-SBL_CRC32_SHORT_SENTINEL: int = 0xFFFFFFFF
+SBL_MAX_READ_WORDS: Final = 63
+SBL_MAX_READ_BYTES_8BIT: Final = 253
+SBL_CRC32_MIN_BYTES: Final = 9
+SBL_CRC32_SHORT_SENTINEL: Final = 0xFFFFFFFF
 
-SBL_COMMANDS_WITH_DATA: frozenset[SblCommand] = frozenset(
+SBL_COMMANDS_WITH_DATA: Final[frozenset[SblCommand]] = frozenset(
     {
         SblCommand.GET_STATUS,
         SblCommand.CRC32,
@@ -136,16 +138,27 @@ SBL_COMMANDS_WITH_DATA: frozenset[SblCommand] = frozenset(
     }
 )
 
-FCFG1_MISC_CONF_1_OFFSET: int = 0x00A0
-FCFG1_USER_ID_OFFSET: int = 0x0294
-FCFG1_MAC_15_4_0_OFFSET: int = 0x02F0
-FCFG1_MAC_15_4_1_OFFSET: int = 0x02F4
-FCFG1_ICEPICK_DEVICE_ID_OFFSET: int = 0x0318
 
-FLASH_SIZE_OFFSET: int = 0x002C
-BL_ENABLE_VALUE: int = 0xC5
+class Fcfg1Offset(IntEnum):
+    """TI FCFG1 register offsets (SWCU185/SWCU194)."""
 
-_M33_CCFG_BASE: int = 0x50000000
+    MISC_CONF_1 = 0x00A0
+    USER_ID = 0x0294
+    MAC_15_4_0 = 0x02F0
+    MAC_15_4_1 = 0x02F4
+    ICEPICK_DEVICE_ID = 0x0318
+
+
+FCFG1_MISC_CONF_1_OFFSET: Final = Fcfg1Offset.MISC_CONF_1
+FCFG1_USER_ID_OFFSET: Final = Fcfg1Offset.USER_ID
+FCFG1_MAC_15_4_0_OFFSET: Final = Fcfg1Offset.MAC_15_4_0
+FCFG1_MAC_15_4_1_OFFSET: Final = Fcfg1Offset.MAC_15_4_1
+FCFG1_ICEPICK_DEVICE_ID_OFFSET: Final = Fcfg1Offset.ICEPICK_DEVICE_ID
+
+FLASH_SIZE_OFFSET: Final = 0x002C
+BL_ENABLE_VALUE: Final = 0xC5
+
+_M33_CCFG_BASE: Final = 0x50000000
 
 
 @dataclass(frozen=True)
@@ -242,7 +255,7 @@ class TiChipSpec:
         return tuple((r.name, r.address, r.size) for r in self.regions)
 
 
-CC2652P = TiChipSpec(
+CC2652P: Final = TiChipSpec(
     name="CC2652P",
     wafer_id=0xBB41,
     m33=False,
@@ -256,7 +269,7 @@ CC2652P = TiChipSpec(
     flash_regs_base=0x40030000,
 )
 
-CC1352P7 = TiChipSpec(
+CC1352P7: Final = TiChipSpec(
     name="CC1352P7",
     wafer_id=0xBB77,
     m33=False,
@@ -270,7 +283,7 @@ CC1352P7 = TiChipSpec(
     flash_regs_base=0x40030000,
 )
 
-CC2652P7 = TiChipSpec(
+CC2652P7: Final = TiChipSpec(
     name="CC2652P7",
     wafer_id=0xBB77,
     m33=False,
@@ -284,7 +297,7 @@ CC2652P7 = TiChipSpec(
     flash_regs_base=0x40030000,
 )
 
-CC1354P10 = TiChipSpec(
+CC1354P10: Final = TiChipSpec(
     name="CC1354P10",
     wafer_id=0xBB78,
     m33=True,
@@ -298,7 +311,7 @@ CC1354P10 = TiChipSpec(
     flash_regs_base=0x58030000,
 )
 
-CC2674P10 = TiChipSpec(
+CC2674P10: Final = TiChipSpec(
     name="CC2674P10",
     wafer_id=0xBB78,
     m33=True,
@@ -312,11 +325,11 @@ CC2674P10 = TiChipSpec(
     flash_regs_base=0x58030000,
 )
 
-_ALL_CHIPS: tuple[TiChipSpec, ...] = (CC2652P, CC1352P7, CC2652P7, CC1354P10, CC2674P10)
+_ALL_CHIPS: Final[tuple[TiChipSpec, ...]] = (CC2652P, CC1352P7, CC2652P7, CC1354P10, CC2674P10)
 
-TI_CHIPS_BY_NAME: dict[str, TiChipSpec] = {chip.name: chip for chip in _ALL_CHIPS}
+TI_CHIPS_BY_NAME: Final[dict[str, TiChipSpec]] = {chip.name: chip for chip in _ALL_CHIPS}
 
-TI_CHIPS_BY_WAFER_ID: dict[int, tuple[TiChipSpec, ...]] = {
+TI_CHIPS_BY_WAFER_ID: Final[dict[int, tuple[TiChipSpec, ...]]] = {
     wafer_id: tuple(chip for chip in _ALL_CHIPS if chip.wafer_id == wafer_id)
     for wafer_id in dict.fromkeys(chip.wafer_id for chip in _ALL_CHIPS)
 }
@@ -341,7 +354,7 @@ def ti_chips_by_wafer_id(wafer_id: int) -> tuple[TiChipSpec, ...]:
     return chips
 
 
-def _as_u32(raw: bytes | int, field: str, exc_cls: type[TiSpecError] = TiSpecError) -> int:
+def _as_u32(raw: Buffer | int, field: str, exc_cls: type[TiSpecError] = TiSpecError) -> int:
     if isinstance(raw, bool):
         raise exc_cls(f"{field}: expected 32-bit int or 4 little-endian bytes, got bool")
 
@@ -350,10 +363,11 @@ def _as_u32(raw: bytes | int, field: str, exc_cls: type[TiSpecError] = TiSpecErr
             raise exc_cls(f"{field}: 0x{raw:X} is outside 32-bit unsigned range")
         return raw
 
-    if len(raw) != 4:
-        raise exc_cls(f"{field}: expected 4 bytes, got {len(raw)}")
+    mv = memoryview(raw).cast("B")
+    if len(mv) != 4:
+        raise exc_cls(f"{field}: expected 4 bytes, got {len(mv)}")
 
-    return int.from_bytes(raw, "little")
+    return int.from_bytes(mv, "little")
 
 
 @dataclass(frozen=True)
@@ -365,7 +379,7 @@ class IcepickDeviceId:
     pg_rev: int
 
 
-def decode_icepick_device_id(raw: bytes | int) -> IcepickDeviceId:
+def decode_icepick_device_id(raw: Buffer | int) -> IcepickDeviceId:
     """Decode FCFG1:ICEPICK_DEVICE_ID from a 32-bit word or 4 little-endian bytes."""
     word = _as_u32(raw, "ICEPICK_DEVICE_ID")
     return IcepickDeviceId(
@@ -388,7 +402,7 @@ class UserId:
     protocols: int
 
 
-def decode_user_id(raw: bytes | int) -> UserId:
+def decode_user_id(raw: Buffer | int) -> UserId:
     """Decode FCFG1:USER_ID from a 32-bit word or 4 little-endian bytes."""
     word = _as_u32(raw, "USER_ID")
     return UserId(
@@ -402,7 +416,7 @@ def decode_user_id(raw: bytes | int) -> UserId:
     )
 
 
-def decode_flash_size(raw: bytes | int, *, m33: bool, page_size: int) -> int:
+def decode_flash_size(raw: Buffer | int, *, m33: bool, page_size: int) -> int:
     """Decode FLASH:FLASH_SIZE into total main flash bytes."""
     if page_size <= 0:
         raise TiSpecError(f"page_size must be positive, got {page_size}")
@@ -424,7 +438,7 @@ class BlConfig:
     bl_enable: int
 
 
-def decode_bl_config(raw: bytes | int) -> BlConfig:
+def decode_bl_config(raw: Buffer | int) -> BlConfig:
     """Decode CCFG:BL_CONFIG from a 32-bit word or 4 little-endian bytes."""
     word = _as_u32(raw, "BL_CONFIG")
     return BlConfig(
@@ -443,7 +457,7 @@ class EraseConf:
     bank_erase_dis_n: int
 
 
-def decode_erase_conf(raw: bytes | int) -> EraseConf:
+def decode_erase_conf(raw: Buffer | int) -> EraseConf:
     """Decode CCFG:ERASE_CONF from a 32-bit word or 4 little-endian bytes."""
     word = _as_u32(raw, "ERASE_CONF")
     return EraseConf(
@@ -459,7 +473,7 @@ class EraseConf1:
     weprot_ccfg_n: int
 
 
-def decode_erase_conf_1(raw: bytes | int) -> EraseConf1:
+def decode_erase_conf_1(raw: Buffer | int) -> EraseConf1:
     """Decode CCFG:ERASE_CONF_1 from a 32-bit word or 4 little-endian bytes."""
     word = _as_u32(raw, "ERASE_CONF_1")
     return EraseConf1(weprot_ccfg_n=word & 0x1)
@@ -479,11 +493,11 @@ class CcfgStatus:
 def validate_ccfg(
     chip: TiChipSpec,
     *,
-    bl_config: bytes | int,
-    erase_conf: bytes | int,
-    image_valid_conf: bytes | int,
-    write_protect_words: Sequence[bytes | int],
-    erase_conf_1: bytes | int | None = None,
+    bl_config: Buffer | int,
+    erase_conf: Buffer | int,
+    image_valid_conf: Buffer | int,
+    write_protect_words: Sequence[Buffer | int],
+    erase_conf_1: Buffer | int | None = None,
     expected_bl_pin: int | None = None,
     expected_bl_level: int | None = None,
 ) -> CcfgStatus:
@@ -547,10 +561,10 @@ def validate_ccfg(
     )
 
 
-def has_ihex_eof(data: bytes) -> bool:
+def has_ihex_eof(data: Buffer) -> bool:
     """Verify that an ASCII Intel HEX image contains an explicit :00000001FF EOF record line."""
     try:
-        text = data.decode("ascii")
+        text = bytes(memoryview(data).cast("B")).decode("ascii")
     except UnicodeDecodeError:
         return False
 

@@ -24,6 +24,9 @@ keywords = [
     "esp32",
     "mcuboot",
     "ihex",
+    "mt",
+    "znp",
+    "spinel",
     "mcp",
 ]
 classifiers = [
@@ -92,6 +95,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+extend-select = ["RUF022"]
 
 [tool.mypy]
 python_version = "3.12"
