@@ -30,12 +30,17 @@ from .sbl import (
 )
 
 __all__ = [
+    "ARM_CPUID_IMPLEMENTER",
+    "ARM_CPUID_PARTNO_CM3",
+    "ARM_CPUID_PARTNO_CM4",
+    "ARM_CPUID_PARTNO_CM33",
     "BL_ENABLE_VALUE",
     "CC1352P7",
     "CC1354P10",
     "CC2652P",
     "CC2652P7",
     "CC2674P10",
+    "CPU_SCB_CPUID_ADDR",
     "FCFG1_ICEPICK_DEVICE_ID_OFFSET",
     "FCFG1_MAC_15_4_0_OFFSET",
     "FCFG1_MAC_15_4_1_OFFSET",
@@ -57,6 +62,7 @@ __all__ = [
     "BlConfig",
     "CcfgStatus",
     "CcfgValidationError",
+    "CpuId",
     "EraseConf",
     "EraseConf1",
     "Fcfg1Offset",
@@ -71,6 +77,7 @@ __all__ = [
     "TiSpecError",
     "UserId",
     "decode_bl_config",
+    "decode_cpuid",
     "decode_erase_conf",
     "decode_erase_conf_1",
     "decode_flash_size",
@@ -159,6 +166,15 @@ FLASH_SIZE_OFFSET: Final = 0x002C
 BL_ENABLE_VALUE: Final = 0xC5
 
 _M33_CCFG_BASE: Final = 0x50000000
+
+CPU_SCB_CPUID_ADDR: Final = 0xE000ED00
+ARM_CPUID_IMPLEMENTER: Final = 0x41
+ARM_CPUID_PARTNO_CM3: Final = 0xC23
+ARM_CPUID_PARTNO_CM4: Final = 0xC24
+ARM_CPUID_PARTNO_CM33: Final = 0xD21
+_KNOWN_ARM_CPUID_PARTNOS: Final[frozenset[int]] = frozenset(
+    {ARM_CPUID_PARTNO_CM3, ARM_CPUID_PARTNO_CM4, ARM_CPUID_PARTNO_CM33}
+)
 
 
 @dataclass(frozen=True)
@@ -368,6 +384,40 @@ def _as_u32(raw: Buffer | int, field: str, exc_cls: type[TiSpecError] = TiSpecEr
         raise exc_cls(f"{field}: expected 4 bytes, got {len(mv)}")
 
     return int.from_bytes(mv, "little")
+
+
+@dataclass(frozen=True)
+class CpuId:
+    """Decoded ARM Cortex-M CPU_SCB:CPUID register (0xE000ED00)."""
+
+    implementer: int
+    partno: int
+    is_m33: bool
+    variant: int = 0
+    revision: int = 0
+
+
+def decode_cpuid(raw: Buffer | int) -> CpuId:
+    """Decode ARM Cortex-M CPU_SCB:CPUID from a 32-bit word or 4 little-endian bytes."""
+    word = _as_u32(raw, "CPUID")
+    implementer = (word >> 24) & 0xFF
+    if implementer != ARM_CPUID_IMPLEMENTER:
+        raise TiSpecError(
+            f"CPUID: unexpected ARM implementer 0x{implementer:02X} (expected 0x{ARM_CPUID_IMPLEMENTER:02X})"
+        )
+
+    partno = (word >> 4) & 0xFFF
+    if partno not in _KNOWN_ARM_CPUID_PARTNOS:
+        known = ", ".join(f"0x{known_part:03X}" for known_part in sorted(_KNOWN_ARM_CPUID_PARTNOS))
+        raise TiSpecError(f"CPUID: unknown ARM partno 0x{partno:03X} (expected one of: {known})")
+
+    return CpuId(
+        implementer=implementer,
+        partno=partno,
+        is_m33=partno == ARM_CPUID_PARTNO_CM33,
+        variant=(word >> 20) & 0xF,
+        revision=word & 0xF,
+    )
 
 
 @dataclass(frozen=True)

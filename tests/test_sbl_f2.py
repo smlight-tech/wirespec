@@ -131,6 +131,81 @@ def test_register_decoders() -> None:
         sbl_f2.decode_flash_size(44, m33=False, page_size=0)
 
 
+def test_decode_cpuid() -> None:
+    assert sbl_f2.CPU_SCB_CPUID_ADDR == 0xE000ED00
+    assert sbl_f2.ARM_CPUID_IMPLEMENTER == 0x41
+    assert sbl_f2.ARM_CPUID_PARTNO_CM3 == 0xC23
+    assert sbl_f2.ARM_CPUID_PARTNO_CM4 == 0xC24
+    assert sbl_f2.ARM_CPUID_PARTNO_CM33 == 0xD21
+
+    cm4_from_int = sbl_f2.decode_cpuid(0x410FC241)
+    assert cm4_from_int == sbl_f2.CpuId(
+        implementer=0x41,
+        partno=0xC24,
+        is_m33=False,
+        variant=0,
+        revision=1,
+    )
+    assert cm4_from_int.implementer == 0x41
+    assert cm4_from_int.partno == 0xC24
+    assert cm4_from_int.is_m33 is False
+    assert cm4_from_int.variant == 0
+    assert cm4_from_int.revision == 1
+    assert sbl_f2.decode_cpuid(b"\x41\xc2\x0f\x41") == cm4_from_int
+    assert sbl_f2.decode_cpuid(bytearray(b"\x41\xc2\x0f\x41")) == cm4_from_int
+
+    cm33_from_int = sbl_f2.decode_cpuid(0x410FD214)
+    assert cm33_from_int == sbl_f2.CpuId(
+        implementer=0x41,
+        partno=0xD21,
+        is_m33=True,
+        variant=0,
+        revision=4,
+    )
+    assert cm33_from_int.implementer == 0x41
+    assert cm33_from_int.partno == 0xD21
+    assert cm33_from_int.is_m33 is True
+    assert cm33_from_int.variant == 0
+    assert cm33_from_int.revision == 4
+    assert sbl_f2.decode_cpuid(b"\x14\xd2\x0f\x41") == cm33_from_int
+
+    cm3 = sbl_f2.decode_cpuid(b"\x31\xc2\x0f\x41")
+    assert cm3 == sbl_f2.CpuId(
+        implementer=0x41,
+        partno=0xC23,
+        is_m33=False,
+        variant=0,
+        revision=1,
+    )
+    assert sbl_f2.decode_cpuid(0x410FC231) == cm3
+
+    variant_cm4 = sbl_f2.decode_cpuid(0x412FC243)
+    assert variant_cm4 == sbl_f2.CpuId(
+        implementer=0x41,
+        partno=0xC24,
+        is_m33=False,
+        variant=2,
+        revision=3,
+    )
+
+    for bad_cpuid in (
+        0x00000000,
+        0xFFFFFFFF,
+        0x420FC241,
+        b"\x41\xc2\x0f\x42",
+        0x410FC200,
+        0x410FD200,
+        b"",
+        b"\x41\xc2\x0f",
+        b"\x41\xc2\x0f\x41\x00",
+        True,
+        0x1_0000_0000,
+    ):
+        with pytest.raises(sbl_f2.TiSpecError) as exc_info:
+            sbl_f2.decode_cpuid(bad_cpuid)
+        assert isinstance(exc_info.value, ValueError)
+
+
 def test_validate_ccfg_m4f_and_m33() -> None:
     bl_ok = (0xC5 << 24) | (1 << 16) | (15 << 8) | 0xC5
     wp_ok = (0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
