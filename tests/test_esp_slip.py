@@ -347,6 +347,51 @@ def test_esp_bootloader_input_validation() -> None:
         esp.encode_flash_data_payload(b"\x00" * (0xFFFF - 15), 0)
 
 
+def test_decode_security_info() -> None:
+    # 20-byte ROM response (e.g. chip_id=0x00000020, eco_version=0)
+    raw20 = bytes.fromhex("0000000000000000000014142000000000000000")
+    resp20 = esp.EspResponse(cmd=esp.EspCommand.GET_SECURITY_INFO, size=24, value=0, data=raw20, status=0, error=0)
+    info20 = esp.decode_security_info(resp20)
+    assert info20 == esp.EspSecurityInfo(
+        flags=0,
+        flash_crypt_cnt=0,
+        key_purposes=(0, 0, 0, 0, 0, 0x14, 0x14),
+        chip_id=0x20,
+        eco_version=0,
+    )
+
+    # 16-byte response (ESP32-S3 chip_id=9, no eco_version)
+    raw16 = struct.pack("<IB7BI", 0x01, 2, 1, 2, 3, 4, 5, 6, 7, 9)
+    resp16 = esp.EspResponse(cmd=esp.EspCommand.GET_SECURITY_INFO, size=20, value=0, data=raw16, status=0, error=0)
+    info16 = esp.decode_security_info(resp16)
+    assert info16.flags == 1
+    assert info16.flash_crypt_cnt == 2
+    assert info16.key_purposes == (1, 2, 3, 4, 5, 6, 7)
+    assert info16.chip_id == 9
+    assert info16.eco_version is None
+
+    # 12-byte response (ESP32-S2 omits chip_id)
+    raw12 = struct.pack("<IB7B", 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    resp12 = esp.EspResponse(cmd=esp.EspCommand.GET_SECURITY_INFO, size=16, value=0, data=raw12, status=0, error=0)
+    info12 = esp.decode_security_info(resp12)
+    assert info12.chip_id is None
+    assert info12.eco_version is None
+
+    # Errors
+    with pytest.raises(esp.EspBootloaderError, match="expected GET_SECURITY_INFO"):
+        esp.decode_security_info(
+            esp.EspResponse(cmd=esp.EspCommand.SYNC, size=16, value=0, data=raw12, status=0, error=0)
+        )
+    with pytest.raises(esp.EspBootloaderError, match="failed with status"):
+        esp.decode_security_info(
+            esp.EspResponse(cmd=esp.EspCommand.GET_SECURITY_INFO, size=16, value=0, data=raw12, status=1, error=5)
+        )
+    with pytest.raises(esp.EspBootloaderError, match="too short"):
+        esp.decode_security_info(
+            esp.EspResponse(cmd=esp.EspCommand.GET_SECURITY_INFO, size=8, value=0, data=b"\x00" * 4, status=0, error=0)
+        )
+
+
 def test_esp_module_is_stdlib_only() -> None:
     source = inspect.getsource(esp)
     tree = ast.parse(source)

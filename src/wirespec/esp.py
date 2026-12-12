@@ -67,6 +67,7 @@ __all__ = [
     "EspImageInfo",
     "EspImageSpecError",
     "EspResponse",
+    "EspSecurityInfo",
     "EspSpecError",
     "OtaDataSpecError",
     "OtaEntry",
@@ -79,6 +80,7 @@ __all__ = [
     "SlipFrameError",
     "confirmed_ota_entries",
     "decode_esp_response",
+    "decode_security_info",
     "decode_spi_flash_md5",
     "encode_change_baudrate_payload",
     "encode_erase_region_payload",
@@ -1217,4 +1219,54 @@ def encode_read_flash_payload(offset: int, size: int, block_size: int, max_in_fl
         _check_u32("size", size),
         _check_u32("block_size", block_size),
         _check_u32("max_in_flight", max_in_flight),
+    )
+
+
+_ESP_SEC_BASE = struct.Struct("<IB7B")
+_ESP_U32_SINGLE = struct.Struct("<I")
+
+
+@dataclass(frozen=True, slots=True)
+class EspSecurityInfo:
+    """Decoded payload of ``EspCommand.GET_SECURITY_INFO`` (``0x14``)."""
+
+    flags: int
+    flash_crypt_cnt: int
+    key_purposes: tuple[int, ...]
+    chip_id: int | None = None
+    eco_version: int | None = None
+
+
+def decode_security_info(resp: EspResponse) -> EspSecurityInfo:
+    """Decode an ``EspCommand.GET_SECURITY_INFO`` (``0x14``) ROM response.
+
+    Format (Espressif ROM bootloader protocol):
+    - Bytes 0..3:   ``flags`` (uint32 LE)
+    - Byte  4:      ``flash_crypt_cnt`` (uint8)
+    - Bytes 5..11:  ``key_purposes[7]`` (7 x uint8)
+    - Bytes 12..15: ``chip_id`` (uint32 LE, omitted on ESP32-S2 12-byte replies)
+    - Bytes 16..19: ``eco_version`` (uint32 LE, present on 20-byte replies)
+    """
+    if resp.cmd != EspCommand.GET_SECURITY_INFO:
+        raise EspBootloaderError(
+            f"expected GET_SECURITY_INFO response (0x{EspCommand.GET_SECURITY_INFO:02X}), got 0x{resp.cmd:02X}"
+        )
+    if resp.status != 0:
+        raise EspBootloaderError(f"GET_SECURITY_INFO failed with status=0x{resp.status:02X}, error=0x{resp.error:02X}")
+    if len(resp.data) < _ESP_SEC_BASE.size:
+        raise EspBootloaderError(
+            f"GET_SECURITY_INFO payload too short: expected >= {_ESP_SEC_BASE.size} bytes, got {len(resp.data)}"
+        )
+    unpacked = _ESP_SEC_BASE.unpack_from(resp.data, 0)
+    flags = unpacked[0]
+    flash_crypt_cnt = unpacked[1]
+    key_purposes = tuple(int(v) for v in unpacked[2:9])
+    chip_id = _ESP_U32_SINGLE.unpack_from(resp.data, 12)[0] if len(resp.data) >= 16 else None
+    eco_version = _ESP_U32_SINGLE.unpack_from(resp.data, 16)[0] if len(resp.data) >= 20 else None
+    return EspSecurityInfo(
+        flags=flags,
+        flash_crypt_cnt=flash_crypt_cnt,
+        key_purposes=key_purposes,
+        chip_id=chip_id,
+        eco_version=eco_version,
     )
