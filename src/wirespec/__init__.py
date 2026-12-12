@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from importlib.metadata import version
 
-from . import ash, detect, efr32, esp, ezsp, mcuboot, mt, runtime, sbl, sbl_f2, spinel, xmodem
+from . import ash, detect, efr32, esp, ezsp, mcuboot, mt, runtime, sbl, sbl_f2, slzb, spinel, xmodem
 from .detect import FirmwareFormat, detect_format
 from .sbl import MemoryRegion, SiliconMemoryMap, SiliconProfile
 
@@ -30,6 +30,7 @@ __all__ = [
     "runtime",
     "sbl",
     "sbl_f2",
+    "slzb",
     "spinel",
     "xmodem",
 ]
