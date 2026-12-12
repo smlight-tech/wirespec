@@ -394,3 +394,138 @@ def test_app_description() -> None:
         esp.parse_app_description(b"\xe9\x00")
     with pytest.raises(esp.AppDescSpecError, match="not an ESP image"):
         esp.parse_app_description(b"\xff" * 0x120)
+
+
+def _build_esp_image(
+    segments: list[tuple[int, bytes]],
+    *,
+    chip_id: int = esp.ESP32_S3.image_chip_id,
+    entry_addr: int = 0x40378000,
+    hash_appended: bool = True,
+) -> bytes:
+    header = struct.pack(
+        "<BBBBIB3sHBHH4sB",
+        esp.ESP_IMAGE_MAGIC,
+        len(segments),
+        0x02,  # DIO
+        0x20,  # 4MB / 40MHz
+        entry_addr,
+        0xEE,
+        b"\x00\x00\x00",
+        chip_id,
+        0,
+        0,
+        0,
+        b"\x00\x00\x00\x00",
+        1 if hash_appended else 0,
+    )
+    body = bytearray(header)
+    checksum = esp.ESP_IMAGE_CHECKSUM_SEED
+    for load_addr, seg_data in segments:
+        body.extend(struct.pack("<II", load_addr, len(seg_data)))
+        body.extend(seg_data)
+        for byte in seg_data:
+            checksum ^= byte
+
+    end_after_checksum = ((len(body) // 16) + 1) * 16
+    pad_len = end_after_checksum - 1 - len(body)
+    body.extend(b"\x00" * pad_len)
+    body.append(checksum)
+    if hash_appended:
+        body.extend(hashlib.sha256(body).digest())
+    return bytes(body)
+
+
+def test_esp_chip_specs_and_verify_image() -> None:
+    assert esp.esp_chip_by_name("ESP32") is esp.ESP32
+    assert esp.esp_chip_by_name("ESP32-S3") is esp.ESP32_S3
+    assert esp.esp_chip_by_id(0x0000) is esp.ESP32
+    assert esp.esp_chip_by_id(0x0009) is esp.ESP32_S3
+    assert esp.ESP32.bootloader_offset == 0x1000
+    assert esp.ESP32_S3.bootloader_offset == 0x0000
+    assert esp.ESP32_P4.bootloader_offset == 0x2000
+
+    with pytest.raises(esp.EspSpecError):
+        esp.esp_chip_by_name("ESP99")
+    with pytest.raises(esp.EspSpecError):
+        esp.esp_chip_by_id(0x9999)
+    with pytest.raises(esp.EspSpecError, match="bool"):
+        esp.esp_chip_by_id(True)
+
+    # Valid image with SHA-256 trailer
+    img_sha = _build_esp_image(
+        [(0x3FC88000, b"\x11\x22\x33\x44\x55"), (0x40378000, b"\xaa\xbb\xcc\xdd")],
+        chip_id=esp.ESP32_S3.image_chip_id,
+        hash_appended=True,
+    )
+    assert esp.esp_image_length(img_sha + b"\xff" * 64) == len(img_sha)
+    info = esp.verify_esp_image(img_sha + b"\xff" * 64)
+    assert info.chip is esp.ESP32_S3
+    assert info.segment_count == 2
+    assert info.hash_appended is True
+    assert info.image_length == len(img_sha)
+    assert info.sha256 == img_sha[-32:]
+
+    # Valid image without SHA-256 trailer (exact 16-byte checksum boundary)
+    img_no_sha = _build_esp_image([(0x40080000, b"\x01" * 15)], chip_id=esp.ESP32.image_chip_id, hash_appended=False)
+    info_no_sha = esp.verify_esp_image(img_no_sha)
+    assert info_no_sha.chip is esp.ESP32
+    assert info_no_sha.hash_appended is False
+    assert info_no_sha.sha256 is None
+    assert info_no_sha.image_length == len(img_no_sha)
+
+    # Corrupt XOR checksum (flip segment byte without updating checksum)
+    bad_xor = bytearray(img_no_sha)
+    bad_xor[esp.ESP_IMAGE_HEADER_SIZE + esp.ESP_IMAGE_SEGMENT_HEADER_SIZE] ^= 0x01
+    with pytest.raises(esp.EspImageSpecError, match="checksum mismatch"):
+        esp.verify_esp_image(bad_xor)
+
+    # Corrupt SHA-256 trailer
+    bad_sha = bytearray(img_sha)
+    bad_sha[-1] ^= 0x80
+    with pytest.raises(esp.EspImageSpecError, match="SHA-256"):
+        esp.verify_esp_image(bad_sha)
+
+    # Truncated and bad magic
+    with pytest.raises(esp.EspImageSpecError, match="truncated"):
+        esp.esp_image_length(img_sha[:-1])
+    with pytest.raises(esp.EspImageSpecError, match="magic"):
+        esp.verify_esp_image(b"\x00" * 32)
+
+
+def test_inspect_esp_full_image() -> None:
+    app_seg = bytearray(0x100)
+    struct.pack_into(
+        "<II8x32s32s16s16s32s",
+        app_seg,
+        0,
+        esp.APP_DESC_MAGIC,
+        0,
+        b"v1.2.3",
+        b"slzb-fw",
+        b"10:20:30",
+        b"Dec 12 2026",
+        b"v5.5.0",
+    )
+    bootloader = _build_esp_image([(0x3FCE0000, b"\x50" + b"\x00" * 31)], chip_id=esp.ESP32_S3.image_chip_id)
+    app0_img = _build_esp_image([(0x3C000020, bytes(app_seg))], chip_id=esp.ESP32_S3.image_chip_id)
+    pt_bytes = _standard_table_bytes()
+
+    full = bytearray(b"\xff" * 0x12000)
+    full[0x0000 : len(bootloader)] = bootloader
+    full[esp.PARTITION_TABLE_OFFSET : esp.PARTITION_TABLE_OFFSET + len(pt_bytes)] = pt_bytes
+    full[0x10000 : 0x10000 + len(app0_img)] = app0_img
+
+    report = esp.inspect_esp_full_image(full)
+    assert report.chip is esp.ESP32_S3
+    assert report.bootloader_offset == 0x0000
+    assert report.bootloader.image_length == len(bootloader)
+    assert len(report.apps) == 1
+    assert report.apps[0].partition.label == "app0"
+    assert report.apps[0].app_description is not None
+    assert report.apps[0].app_description.version == "v1.2.3"
+    assert report.apps[0].app_description.project_name == "slzb-fw"
+
+    # Explicit mismatched chip rejected
+    with pytest.raises(esp.EspImageSpecError, match="chip_id"):
+        esp.inspect_esp_full_image(full, chip=esp.ESP32_C3)
