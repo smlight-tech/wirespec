@@ -296,3 +296,65 @@ def test_spinel_frame_ergonomic_methods() -> None:
         spinel.SpinelFrame.prop_set(spinel.SpinelProperty.VENDOR_RUNTIME_SELECT, nli=4)
     with pytest.raises(spinel.SpinelFrameError, match="out of range"):
         spinel.SpinelFrame.prop_set(-1)
+
+
+def test_spinel_reset_encoder_and_ncp_version_decoder() -> None:
+    assert spinel.SpinelResetType.PLATFORM.value == 0x01
+    assert spinel.SpinelResetType.STACK.value == 0x02
+    assert spinel.SpinelResetType.BOOTLOADER.value == 0x03
+
+    # Default reset (empty payload): header=0x80, cmd=0x01 -> golden vector 7e 80 01 02 92 7e
+    default_rst = spinel.encode_reset()
+    assert default_rst == bytes.fromhex("7e800102927e")
+    decoded_default = spinel.decode_spinel_hdlc(default_rst)
+    assert decoded_default == spinel.SpinelFrame(
+        nli=0,
+        tid=0,
+        command=spinel.SpinelCommand.RESET,
+        prop=None,
+        value=b"",
+    )
+
+    # Bootloader reset (SPINEL_RESET_BOOTLOADER = 0x03): header=0x80, cmd=0x01, type=0x03
+    btl_rst = spinel.encode_reset(spinel.SpinelResetType.BOOTLOADER)
+    assert spinel.decode_hdlc_frame(btl_rst) == bytes.fromhex("800103")
+    decoded_btl = spinel.decode_spinel_hdlc(btl_rst)
+    assert decoded_btl == spinel.SpinelFrame(
+        nli=0,
+        tid=0,
+        command=spinel.SpinelCommand.RESET,
+        prop=None,
+        value=b"\x03",
+    )
+
+    with pytest.raises(spinel.SpinelFrameError, match="bool"):
+        spinel.encode_reset(True)
+    with pytest.raises(spinel.SpinelFrameError, match="out of range"):
+        spinel.encode_reset(0x100)
+
+    # C-string NCP_VERSION: stops at first NUL, ignoring trailing garbage bytes (even invalid UTF-8)
+    assert spinel.decode_ncp_version(b"OPENTHREAD/1.4.0\x00trailing\xff\xfe") == "OPENTHREAD/1.4.0"
+    assert spinel.decode_ncp_version(b"OPENTHREAD/1.4.0") == "OPENTHREAD/1.4.0"
+    assert spinel.decode_ncp_version(b"\x00ignored") == ""
+
+    ncp_frame = spinel.SpinelFrame(
+        nli=0,
+        tid=1,
+        command=spinel.SpinelCommand.PROP_VALUE_IS,
+        prop=spinel.SpinelProperty.NCP_VERSION,
+        value=b"SL-OPENTHREAD/2.5.0\x00\xde\xad",
+    )
+    assert spinel.decode_ncp_version(ncp_frame) == "SL-OPENTHREAD/2.5.0"
+
+    wrong_prop = spinel.SpinelFrame(
+        nli=0,
+        tid=1,
+        command=spinel.SpinelCommand.PROP_VALUE_IS,
+        prop=spinel.SpinelProperty.PROTOCOL_VERSION,
+        value=b"\x04\x03",
+    )
+    with pytest.raises(spinel.SpinelFrameError, match="NCP_VERSION"):
+        spinel.decode_ncp_version(wrong_prop)
+
+    with pytest.raises(spinel.SpinelFrameError, match="UTF-8"):
+        spinel.decode_ncp_version(b"\xff\xfe\x00")
