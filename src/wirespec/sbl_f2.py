@@ -1,13 +1,14 @@
 # Copyright (c) 2026 SMLIGHT
 # SPDX-License-Identifier: Apache-2.0
 
-"""TI SimpleLink CC13xx/CC26xx (F2) public memory maps, SBL commands, and CCFG validators.
+"""TI SimpleLink CC13xx/CC26xx (F2) memory maps, SBL commands, and CCFG validators.
 
-Derived from public TI Technical Reference Manuals SWCU185, SWCU194, and SWRA466.
+References: Texas Instruments SWCU185 (§10.2.3, Tables 10-3/10-4), SWCU194, and SWRA466.
 """
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Buffer, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
@@ -47,6 +48,11 @@ __all__ = [
     "FCFG1_MISC_CONF_1_OFFSET",
     "FCFG1_USER_ID_OFFSET",
     "FLASH_SIZE_OFFSET",
+    "IEEE_ERASED",
+    "LEGACY_CC13X0_WAFER_ID",
+    "LEGACY_CC26X0_WAFER_ID",
+    "LEGACY_IEEE_SECONDARY_OFFSET",
+    "LEGACY_PAGE_SIZE",
     "SBL_ACK",
     "SBL_COMMANDS_WITH_DATA",
     "SBL_CRC32_MIN_BYTES",
@@ -59,6 +65,8 @@ __all__ = [
     "SBL_SYNC",
     "TI_CHIPS_BY_NAME",
     "TI_CHIPS_BY_WAFER_ID",
+    "TI_MANUFACTURER_ID",
+    "TI_PACKAGE_NAMES",
     "BlConfig",
     "CcfgStatus",
     "CcfgValidationError",
@@ -77,16 +85,29 @@ __all__ = [
     "TiSpecError",
     "UserId",
     "decode_bl_config",
+    "decode_chip_id",
     "decode_cpuid",
+    "decode_crc32_response",
     "decode_erase_conf",
     "decode_erase_conf_1",
     "decode_flash_size",
     "decode_icepick_device_id",
+    "decode_package_name",
     "decode_packet",
     "decode_user_id",
+    "encode_crc32_payload",
+    "encode_download_payload",
+    "encode_memory_read_payload",
+    "encode_memory_write_payload",
     "encode_packet",
+    "encode_secondary_ieee",
+    "encode_sector_erase_payload",
+    "encode_set_ccfg_payload",
     "encode_sync",
+    "format_pg_rev",
+    "format_sbl_status",
     "has_ihex_eof",
+    "resolve_chip_spec",
     "sbl_checksum",
     "ti_chip_by_name",
     "ti_chips_by_wafer_id",
@@ -118,7 +139,7 @@ class SblCommand(IntEnum):
     BANK_ERASE = 0x2C
     SET_CCFG = 0x2D
     DOWNLOAD_CRC = 0x2F
-    SYNCH = 0x55
+    SYNCH = 0x55  # Raw autobaud sync byte (0x55 0x55), not a framed SBL command.
 
 
 class SblStatus(IntEnum):
@@ -164,6 +185,29 @@ FCFG1_ICEPICK_DEVICE_ID_OFFSET: Final = Fcfg1Offset.ICEPICK_DEVICE_ID
 
 FLASH_SIZE_OFFSET: Final = 0x002C
 BL_ENABLE_VALUE: Final = 0xC5
+
+TI_MANUFACTURER_ID: Final = 0x02F
+LEGACY_CC26X0_WAFER_ID: Final = 0xB99A
+LEGACY_CC13X0_WAFER_ID: Final = 0xB9BE
+LEGACY_PAGE_SIZE: Final = 4096
+LEGACY_IEEE_SECONDARY_OFFSET: Final = 0x18
+IEEE_ERASED: Final = 0xFFFFFFFFFFFFFFFF
+
+TI_PACKAGE_NAMES: Final[dict[int, str]] = {
+    0x00: "4x4mm",
+    0x01: "5x5mm",
+    0x02: "7x7mm",
+    0x03: "Wafer",
+    0x04: "2.7x2.7mm",
+    0x05: "7x7mm Q1",
+}
+
+_U32_BE: Final = struct.Struct(">I")
+_U32_U32_BE: Final = struct.Struct(">II")
+_U32_U32_U32_BE: Final = struct.Struct(">III")
+_MEM_READ_BE: Final = struct.Struct(">IBB")
+_MEM_WRITE_BE: Final = struct.Struct(">IB")
+_U64_LE: Final = struct.Struct("<Q")
 
 _M33_CCFG_BASE: Final = 0x50000000
 
@@ -368,6 +412,159 @@ def ti_chips_by_wafer_id(wafer_id: int) -> tuple[TiChipSpec, ...]:
         raise TiSpecError(f"unknown TI wafer_id 0x{wafer_id:04X}")
 
     return chips
+
+
+def resolve_chip_spec(wafer_id: int, *, cc13: bool = False) -> TiChipSpec | None:
+    """Resolve a TI F2 chip spec from ``wafer_id`` and ``USER_ID.CC13`` disambiguation."""
+    if isinstance(wafer_id, bool):
+        raise TiSpecError("wafer_id must be an integer, got bool")
+
+    specs = TI_CHIPS_BY_WAFER_ID.get(wafer_id)
+    if specs is None:
+        return None
+    if len(specs) == 1:
+        return specs[0]
+
+    prefix = "CC13" if cc13 else "CC26"
+    for spec in specs:
+        if spec.name.startswith(prefix):
+            return spec
+    return specs[0]
+
+
+def decode_package_name(package: int) -> str:
+    """Decode FCFG1:USER_ID.PACKAGE code to a human-readable package label."""
+    if isinstance(package, bool) or package < 0:
+        raise TiSpecError(f"package code must be a non-negative integer, got {package!r}")
+    return TI_PACKAGE_NAMES.get(package, f"0x{package:X}")
+
+
+def format_pg_rev(spec: TiChipSpec | None, wafer_id: int, pg: int, rev_minor: int) -> str:
+    """Format TI silicon PG revision string from ICEPICK PG_REV and MISC_CONF_1 minor byte."""
+    if isinstance(wafer_id, bool) or isinstance(pg, bool) or isinstance(rev_minor, bool):
+        raise TiSpecError("wafer_id, pg, and rev_minor must be integers, not bool")
+
+    minor = 0 if rev_minor == 0xFF else rev_minor
+    if spec is not None and spec.m33:
+        return f"PG{pg + 1}.{minor}"
+    if wafer_id == LEGACY_CC26X0_WAFER_ID:
+        if pg == 1:
+            return "PG1.0"
+        if pg == 3:
+            return "PG2.0"
+        if pg == 7:
+            return "PG2.1"
+        if pg == 8:
+            return f"PG2.{2 + minor}"
+        if pg == 0x0B:
+            return f"R2 PG{1 + (minor // 10)}.{minor % 10}"
+        return f"PG{pg}"
+    if pg == 0:
+        return "PG1.0"
+    if pg == 1:
+        return "PG1.1"
+    if pg in (2, 3):
+        return f"PG2.{minor}"
+    return f"PG{pg}"
+
+
+def format_sbl_status(code: int) -> str:
+    """Format a TI ROM SBL GET_STATUS byte as ``NAME (0xXX)``."""
+    if isinstance(code, bool) or not 0 <= code <= 0xFF:
+        raise TiSpecError(f"SBL status code must be uint8, got {code!r}")
+    try:
+        return f"{SblStatus(code).name} (0x{code:02X})"
+    except ValueError:
+        return f"UNKNOWN (0x{code:02X})"
+
+
+def _require_u32(value: int, field: str) -> int:
+    if isinstance(value, bool) or not 0 <= value <= 0xFFFFFFFF:
+        raise TiSpecError(f"{field}: expected uint32, got {value!r}")
+    return value
+
+
+def encode_download_payload(address: int, size: int) -> bytes:
+    """Encode ``COMMAND_DOWNLOAD`` (0x21) payload (big-endian address + size, SWRA466)."""
+    addr = _require_u32(address, "address")
+    sz = _require_u32(size, "size")
+    if (addr % 4) != 0:
+        raise TiSpecError(f"COMMAND_DOWNLOAD address must be 4-byte aligned, got 0x{addr:08X}")
+    if sz == 0 or (sz % 4) != 0:
+        raise TiSpecError(f"COMMAND_DOWNLOAD size must be a positive multiple of 4, got {sz}")
+    return _U32_U32_BE.pack(addr, sz)
+
+
+def encode_sector_erase_payload(address: int) -> bytes:
+    """Encode ``COMMAND_SECTOR_ERASE`` (0x26) payload (big-endian sector address, SWRA466)."""
+    return _U32_BE.pack(_require_u32(address, "address"))
+
+
+def encode_crc32_payload(address: int, size: int, repeat_count: int = 0) -> bytes:
+    """Encode ``COMMAND_CRC32`` (0x27) payload (big-endian address, size, repeat_count, SWRA466)."""
+    addr = _require_u32(address, "address")
+    sz = _require_u32(size, "size")
+    rep = _require_u32(repeat_count, "repeat_count")
+    if sz == 0:
+        raise TiSpecError("COMMAND_CRC32 size must be positive")
+    return _U32_U32_U32_BE.pack(addr, sz, rep)
+
+
+def encode_memory_read_payload(address: int, count: int, *, access_width: int = 1) -> bytes:
+    """Encode ``COMMAND_MEMORY_READ`` (0x2A) payload (SWRA466).
+
+    ``access_width=1`` selects 32-bit word reads (1..63 words); ``access_width=0`` selects
+    8-bit byte reads (1..253 bytes).
+    """
+    addr = _require_u32(address, "address")
+    if isinstance(access_width, bool) or access_width not in (0, 1):
+        raise TiSpecError(f"access_width must be 0 (8-bit) or 1 (32-bit), got {access_width!r}")
+    max_count = SBL_MAX_READ_WORDS if access_width == 1 else SBL_MAX_READ_BYTES_8BIT
+    if isinstance(count, bool) or not 1 <= count <= max_count:
+        raise TiSpecError(f"count must be in 1..={max_count} for access_width={access_width}, got {count!r}")
+    return _MEM_READ_BE.pack(addr, access_width, count)
+
+
+def encode_memory_write_payload(address: int, data: Buffer, *, access_width: int = 1) -> bytes:
+    """Encode ``COMMAND_MEMORY_WRITE`` (0x2B) payload (SWRA466)."""
+    addr = _require_u32(address, "address")
+    if isinstance(access_width, bool) or access_width not in (0, 1):
+        raise TiSpecError(f"access_width must be 0 (8-bit) or 1 (32-bit), got {access_width!r}")
+    raw = bytes(memoryview(data).cast("B"))
+    max_bytes = SBL_MAX_DATA_BYTES - _MEM_WRITE_BE.size
+    if not 1 <= len(raw) <= max_bytes:
+        raise TiSpecError(f"COMMAND_MEMORY_WRITE data length must be in 1..={max_bytes}, got {len(raw)}")
+    if access_width == 1 and (len(raw) % 4) != 0:
+        raise TiSpecError(f"32-bit COMMAND_MEMORY_WRITE data length must be a multiple of 4, got {len(raw)}")
+    return _MEM_WRITE_BE.pack(addr, access_width) + raw
+
+
+def encode_set_ccfg_payload(field_id: int, field_value: int) -> bytes:
+    """Encode ``COMMAND_SET_CCFG`` (0x2D) payload (big-endian field ID + value, SWRA466)."""
+    return _U32_U32_BE.pack(_require_u32(field_id, "field_id"), _require_u32(field_value, "field_value"))
+
+
+def encode_secondary_ieee(ieee_address: int) -> bytes:
+    """Encode a 64-bit secondary IEEE address as 8 little-endian bytes for CCFG flash."""
+    if isinstance(ieee_address, bool) or not 0 <= ieee_address <= IEEE_ERASED:
+        raise TiSpecError(f"ieee_address must fit in uint64, got {ieee_address!r}")
+    return _U64_LE.pack(ieee_address)
+
+
+def decode_chip_id(raw: Buffer) -> int:
+    """Decode 4-byte big-endian ``COMMAND_GET_CHIP_ID`` (0x28) response."""
+    mv = memoryview(raw).cast("B")
+    if len(mv) != 4:
+        raise TiSpecError(f"GET_CHIP_ID response must be 4 bytes, got {len(mv)}")
+    return int.from_bytes(mv, "big")
+
+
+def decode_crc32_response(raw: Buffer) -> int:
+    """Decode 4-byte big-endian ``COMMAND_CRC32`` (0x27) response."""
+    mv = memoryview(raw).cast("B")
+    if len(mv) != 4:
+        raise TiSpecError(f"CRC32 response must be 4 bytes, got {len(mv)}")
+    return int.from_bytes(mv, "big")
 
 
 def _as_u32(raw: Buffer | int, field: str, exc_cls: type[TiSpecError] = TiSpecError) -> int:
