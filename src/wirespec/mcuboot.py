@@ -3,7 +3,7 @@
 
 """MCUboot binary image header and TLV parser/validator.
 
-Derived from public MCUboot design and image header specifications
+References: MCUboot design and image header specifications
 (`docs/design.md` and `boot/bootutil/include/bootutil/image.h`).
 """
 
