@@ -315,3 +315,29 @@ def test_inspect_gbl3_reports_integrity_and_unchecked_extents() -> None:
 
     assert efr32.inspect_gbl3_for_chip(bytearray(raw_plain), mg24) == plain_report
     assert efr32.inspect_gbl3_for_chip(memoryview(raw_plain), mg24) == plain_report
+
+
+def test_extract_gbl3_metadata_returns_raw_opaque_payloads() -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+    mg24 = efr32.EFR32MG24_1024K
+
+    no_meta = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.PROG, struct.pack("<I", mg24.app_start) + b"\xaa" * 16),
+        ]
+    )
+    assert efr32.extract_gbl3_metadata(no_meta) == ()
+
+    meta1 = b'{"fw_type":"zigbee_ncp"}'
+    meta2 = b"\x00\x01\xfe\xffopaque-binary"
+    with_meta = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.METADATA, meta1),
+            (efr32.Gbl3TagId.PROG, struct.pack("<I", mg24.app_start) + b"\xaa" * 16),
+            (efr32.Gbl3TagId.METADATA, meta2),
+        ]
+    )
+    assert efr32.extract_gbl3_metadata(with_meta) == (meta1, meta2)
+    assert efr32.extract_gbl3_metadata(memoryview(with_meta)) == (meta1, meta2)

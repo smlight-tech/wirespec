@@ -38,6 +38,7 @@ __all__ = [
     "GblTagProtocol",
     "GblValidationError",
     "efr32_chip_by_name",
+    "extract_gbl3_metadata",
     "inspect_gbl3_for_chip",
     "parse_gbl3_tags",
     "validate_gbl3_for_chip",
@@ -403,6 +404,12 @@ def validate_gbl3_for_chip(
         has_compressed_program=has_compressed_program,
         unchecked=tuple(unchecked),
     )
+
+
+def extract_gbl3_metadata(data: Buffer, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[bytes, ...]:
+    """Extract raw opaque payloads of all ``Gbl3TagId.METADATA`` (0xF60808F6) tags in a GBLv3 image."""
+    tags = parse_gbl3_tags(data, max_tags=max_tags)
+    return tuple(tag.payload for tag in tags if tag.tag_id == Gbl3TagId.METADATA)
 
 
 def inspect_gbl3_for_chip(
