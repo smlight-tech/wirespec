@@ -33,9 +33,11 @@ __all__ = [
     "SpinelFrame",
     "SpinelFrameError",
     "SpinelProperty",
+    "SpinelResetType",
     "SpinelStatus",
     "decode_hdlc_frame",
     "decode_last_status",
+    "decode_ncp_version",
     "decode_protocol_version",
     "decode_spinel_frame",
     "decode_spinel_hdlc",
@@ -43,6 +45,7 @@ __all__ = [
     "encode_hdlc_frame",
     "encode_prop_get",
     "encode_prop_set",
+    "encode_reset",
     "encode_spinel_frame",
     "encode_spinel_hdlc",
     "encode_spinel_uint",
@@ -146,6 +149,14 @@ class SpinelProperty(IntEnum):
     VENDOR_RUNTIME_CAPS = 0x3C22
 
 
+class SpinelResetType(IntEnum):
+    """OpenThread Spinel reset types (`openthread-spinel-h` Table 3.30)."""
+
+    PLATFORM = 0x01
+    STACK = 0x02
+    BOOTLOADER = 0x03
+
+
 class SpinelStatus(IntEnum):
     """OpenThread Spinel status identifiers (`spinel.h`)."""
 
@@ -213,6 +224,30 @@ class SpinelFrame:
         return cls.from_bytes(decode_hdlc_frame(frame))
 
     @classmethod
+    def reset(
+        cls,
+        reset_type: SpinelResetType | SupportsInt | None = None,
+        *,
+        tid: SupportsInt = 0,
+        nli: SupportsInt = 0,
+    ) -> Self:
+        """Build a `SPINEL_CMD_RESET` (0x01) frame (`openthread-spinel-h` §3.31.2)."""
+        tid_val = _require_uint(tid, "tid", 0x0F)
+        nli_val = _require_uint(nli, "nli", 0x03)
+        if reset_type is None:
+            payload = b""
+        else:
+            reset_val = _require_uint(reset_type, "reset_type", 0xFF)
+            payload = bytes((reset_val,))
+        return cls(
+            nli=nli_val,
+            tid=tid_val,
+            command=SpinelCommand.RESET,
+            prop=None,
+            value=payload,
+        )
+
+    @classmethod
     def prop_get(cls, prop: SupportsInt, *, tid: SupportsInt = 1, nli: SupportsInt = 0) -> Self:
         """Build a `PROP_VALUE_GET` frame."""
         tid_val = _require_uint(tid, "tid", 0x0F)
@@ -260,7 +295,7 @@ def _require_uint(value: SupportsInt, name: str, max_value: int) -> int:
 
 
 def hdlc_crc16(data: Buffer, init: int = HDLC_FCS_INIT) -> int:
-    """Compute Reflected Kermit CRC-16 (poly `0x8408`, no final XOR)."""
+    """Compute CRC-16/X-25 (RFC 1662: poly `0x8408`, init `0xFFFF`, complemented, residual `0xF0B8`)."""
     if isinstance(init, bool):
         raise HdlcFrameError("init must be an integer, got bool")
 
@@ -303,18 +338,24 @@ def encode_hdlc_frame(payload: Buffer) -> bytes:
 def decode_hdlc_frame(frame: Buffer) -> bytes:
     """Decode and CRC-verify one complete HDLC-Lite wire frame."""
     mv = memoryview(frame).cast("B")
+    mv_len = len(mv)
     if not mv or mv[0] != HDLC_FLAG:
         raise HdlcFrameError("HDLC-Lite frame must begin with 0x7E flag")
+
+    start = 1
+    while start < mv_len and mv[start] == HDLC_FLAG:
+        start += 1
+    if start == mv_len:
+        raise HdlcFrameError("empty HDLC-Lite frame")
 
     raw = bytearray()
     in_escape = False
     closed = False
-    mv_len = len(mv)
 
-    for idx in range(1, mv_len):
+    for idx in range(start, mv_len):
         byte = mv[idx]
         if byte == HDLC_FLAG:
-            if idx != mv_len - 1:
+            if any(mv[tail] != HDLC_FLAG for tail in range(idx + 1, mv_len)):
                 raise HdlcFrameError("unexpected trailing bytes after closing HDLC-Lite flag")
             closed = True
             break
@@ -540,6 +581,16 @@ def decode_spinel_hdlc(frame: Buffer) -> SpinelFrame:
     return decode_spinel_frame(decode_hdlc_frame(frame))
 
 
+def encode_reset(
+    reset_type: SpinelResetType | SupportsInt | None = None,
+    *,
+    tid: SupportsInt = 0,
+    nli: SupportsInt = 0,
+) -> bytes:
+    """Encode an HDLC-Lite `SPINEL_CMD_RESET` (0x01) frame (`openthread-spinel-h` §3.31.2)."""
+    return SpinelFrame.reset(reset_type, tid=tid, nli=nli).to_hdlc()
+
+
 def encode_prop_get(prop: SupportsInt, *, tid: SupportsInt = 1, nli: SupportsInt = 0) -> bytes:
     """Encode an HDLC-Lite `PROP_VALUE_GET` frame."""
     return SpinelFrame.prop_get(prop, tid=tid, nli=nli).to_hdlc()
@@ -581,3 +632,24 @@ def decode_protocol_version(frame: SpinelFrame) -> tuple[int, int]:
         raise SpinelFrameError(f"unexpected trailing bytes in PROP_PROTOCOL_VERSION value ({len(frame.value) - pos})")
 
     return major, minor
+
+
+def decode_ncp_version(payload: SpinelFrame | Buffer) -> str:
+    """Decode a Spinel C-string `PROP_NCP_VERSION` payload (or `PROP_VALUE_IS(NCP_VERSION)` frame).
+
+    Per Spinel `SPINEL_DATATYPE_UTF8_S`, decoding terminates at the first NUL byte.
+    """
+    if isinstance(payload, SpinelFrame):
+        if payload.command != SpinelCommand.PROP_VALUE_IS or payload.prop != SpinelProperty.NCP_VERSION:
+            raise SpinelFrameError(
+                f"expected PROP_VALUE_IS(NCP_VERSION), got command={payload.command} prop={payload.prop!r}"
+            )
+        raw = payload.value
+    else:
+        raw = bytes(memoryview(payload).cast("B"))
+
+    head = raw.split(b"\x00", 1)[0]
+    try:
+        return head.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise SpinelFrameError(f"invalid UTF-8 in NCP_VERSION string: {err}") from err

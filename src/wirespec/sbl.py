@@ -104,14 +104,27 @@ def decode_packet(buf: Buffer) -> tuple[bytes, int]:
 
 
 class SblDeframer:
-    """Stateful incremental deframer for SBL wire packets."""
+    """Stateful incremental deframer for SBL wire packets.
 
-    def __init__(self) -> None:
+    When ``skip_ack_nack`` is ``True`` (the default), standalone bootloader ACK
+    (``0x00 0xCC``) and NACK (``0x00 0x33``) responses per SWCU185 §10.2.1 /
+    §10.2.3.5 are consumed and counted in :attr:`ack_count` / :attr:`nack_count`
+    instead of being misinterpreted as 204-byte / 51-byte packet lengths.
+    """
+
+    def __init__(self, *, skip_ack_nack: bool = True) -> None:
         self._buf = bytearray()
+        self._skip_ack_nack = skip_ack_nack
+        self._saw_zero = False
+        self.ack_count: int = 0
+        self.nack_count: int = 0
 
     def reset(self) -> None:
-        """Clear any buffered partial frame bytes."""
+        """Clear any buffered partial frame bytes and ACK/NACK counters."""
         self._buf.clear()
+        self._saw_zero = False
+        self.ack_count = 0
+        self.nack_count = 0
 
     def feed(self, data: Buffer) -> list[bytes]:
         """Append incoming wire bytes and return all decoded valid payloads."""
@@ -125,10 +138,28 @@ class SblDeframer:
                 lead += 1
             if lead:
                 del self._buf[:lead]
+                self._saw_zero = True
+
+            if not self._buf:
+                break
+
+            if self._skip_ack_nack and self._saw_zero:
+                first = self._buf[0]
+                if first == SBL_ACK[1]:
+                    del self._buf[0]
+                    self._saw_zero = False
+                    self.ack_count += 1
+                    continue
+                if first == SBL_NACK[1]:
+                    del self._buf[0]
+                    self._saw_zero = False
+                    self.nack_count += 1
+                    continue
 
             if len(self._buf) < 2:
                 break
 
+            self._saw_zero = False
             size = self._buf[0]
             if size < 3:
                 if frames:

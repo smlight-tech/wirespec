@@ -356,3 +356,83 @@ def test_has_ihex_eof() -> None:
     assert sbl_f2.has_ihex_eof(b":020000040000FA\n") is False
     assert sbl_f2.has_ihex_eof(b"not-a-record :00000001FF\n") is False
     assert sbl_f2.has_ihex_eof(b"\xff\xfe:00000001FF\n") is False
+
+
+def test_resolve_chip_spec_package_and_pg_rev() -> None:
+    assert sbl_f2.TI_MANUFACTURER_ID == 0x02F
+    assert sbl_f2.LEGACY_CC26X0_WAFER_ID == 0xB99A
+    assert sbl_f2.LEGACY_CC13X0_WAFER_ID == 0xB9BE
+    assert sbl_f2.LEGACY_PAGE_SIZE == 4096
+
+    # Single-chip wafer ID
+    assert sbl_f2.resolve_chip_spec(0xBB41, cc13=False) is sbl_f2.CC2652P
+    assert sbl_f2.resolve_chip_spec(0xBB41, cc13=True) is sbl_f2.CC2652P
+
+    # Shared wafer IDs disambiguated by cc13 flag
+    assert sbl_f2.resolve_chip_spec(0xBB77, cc13=False) is sbl_f2.CC2652P7
+    assert sbl_f2.resolve_chip_spec(0xBB77, cc13=True) is sbl_f2.CC1352P7
+    assert sbl_f2.resolve_chip_spec(0xBB78, cc13=False) is sbl_f2.CC2674P10
+    assert sbl_f2.resolve_chip_spec(0xBB78, cc13=True) is sbl_f2.CC1354P10
+    assert sbl_f2.resolve_chip_spec(0xDEAD) is None
+
+    with pytest.raises(sbl_f2.TiSpecError, match="bool"):
+        sbl_f2.resolve_chip_spec(True)
+
+    # Package names
+    assert sbl_f2.decode_package_name(0x00) == "4x4mm"
+    assert sbl_f2.decode_package_name(0x02) == "7x7mm"
+    assert sbl_f2.decode_package_name(0x05) == "7x7mm Q1"
+    assert sbl_f2.decode_package_name(0x07) == "0x7"
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.decode_package_name(-1)
+
+    # PG rev formatting: M33, CC26x2, and legacy CC26x0
+    assert sbl_f2.format_pg_rev(sbl_f2.CC2674P10, 0xBB78, 0, 0xFF) == "PG1.0"
+    assert sbl_f2.format_pg_rev(sbl_f2.CC1354P10, 0xBB78, 1, 2) == "PG2.2"
+    assert sbl_f2.format_pg_rev(sbl_f2.CC2652P7, 0xBB77, 0, 0xFF) == "PG1.0"
+    assert sbl_f2.format_pg_rev(sbl_f2.CC2652P7, 0xBB77, 1, 0) == "PG1.1"
+    assert sbl_f2.format_pg_rev(sbl_f2.CC2652P7, 0xBB77, 3, 1) == "PG2.1"
+    assert sbl_f2.format_pg_rev(None, sbl_f2.LEGACY_CC26X0_WAFER_ID, 1, 0) == "PG1.0"
+    assert sbl_f2.format_pg_rev(None, sbl_f2.LEGACY_CC26X0_WAFER_ID, 3, 0) == "PG2.0"
+    assert sbl_f2.format_pg_rev(None, sbl_f2.LEGACY_CC26X0_WAFER_ID, 7, 0) == "PG2.1"
+    assert sbl_f2.format_pg_rev(None, sbl_f2.LEGACY_CC26X0_WAFER_ID, 8, 1) == "PG2.3"
+    assert sbl_f2.format_pg_rev(None, sbl_f2.LEGACY_CC26X0_WAFER_ID, 0x0B, 12) == "R2 PG2.2"
+
+    # SBL status formatting
+    assert sbl_f2.format_sbl_status(sbl_f2.SblStatus.SUCCESS) == "SUCCESS (0x40)"
+    assert sbl_f2.format_sbl_status(0x99) == "UNKNOWN (0x99)"
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.format_sbl_status(0x100)
+
+
+def test_sbl_command_payload_encoders_and_decoders() -> None:
+    assert sbl_f2.encode_download_payload(0x00001000, 0x00000100) == bytes.fromhex("0000100000000100")
+    with pytest.raises(sbl_f2.TiSpecError, match="4-byte aligned"):
+        sbl_f2.encode_download_payload(0x00001002, 4)
+    with pytest.raises(sbl_f2.TiSpecError, match="multiple of 4"):
+        sbl_f2.encode_download_payload(0x00001000, 0)
+
+    assert sbl_f2.encode_sector_erase_payload(0x50000000) == bytes.fromhex("50000000")
+    assert sbl_f2.encode_crc32_payload(0x00000000, 0x00058000) == bytes.fromhex("000000000005800000000000")
+    with pytest.raises(sbl_f2.TiSpecError, match="positive"):
+        sbl_f2.encode_crc32_payload(0, 0)
+
+    assert sbl_f2.encode_memory_read_payload(0xE000ED00, 1, access_width=1) == bytes.fromhex("e000ed000101")
+    assert sbl_f2.encode_memory_read_payload(0x50001000, 253, access_width=0) == bytes.fromhex("5000100000fd")
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.encode_memory_read_payload(0x50001000, 64, access_width=1)
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.encode_memory_read_payload(0x50001000, 1, access_width=2)
+
+    assert sbl_f2.encode_memory_write_payload(0x20000000, b"\x01\x02\x03\x04", access_width=1) == bytes.fromhex(
+        "200000000101020304"
+    )
+    with pytest.raises(sbl_f2.TiSpecError, match="multiple of 4"):
+        sbl_f2.encode_memory_write_payload(0x20000000, b"\x01\x02", access_width=1)
+
+    assert sbl_f2.encode_set_ccfg_payload(0x0000000B, 0xC5FE0D00) == bytes.fromhex("0000000bc5fe0d00")
+    assert sbl_f2.encode_secondary_ieee(0x00124B0012345678) == bytes.fromhex("78563412004b1200")
+    assert sbl_f2.decode_chip_id(bytes.fromhex("3bb4102f")) == 0x3BB4102F
+    assert sbl_f2.decode_crc32_response(bytes.fromhex("deadbeef")) == 0xDEADBEEF
+    with pytest.raises(sbl_f2.TiSpecError):
+        sbl_f2.decode_chip_id(b"\x00\x01")

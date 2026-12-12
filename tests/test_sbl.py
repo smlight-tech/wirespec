@@ -111,6 +111,30 @@ def test_sbl_deframer_preserves_prior_valid_frames_on_error() -> None:
         deframer.feed(b"")
 
 
+def test_sbl_deframer_handles_standalone_ack_and_nack() -> None:
+    # SWCU185 §10.2.1 / §10.2.3.5: 00 CC (ACK) followed by 03 40 40 (GET_STATUS=SUCCESS)
+    deframer = sbl.SblDeframer()
+    assert deframer.feed(bytes.fromhex("00 CC 03 40 40")) == [b"\x40"]
+    assert deframer.ack_count == 1
+    assert deframer.nack_count == 0
+
+    # 1-byte dripped stream with NACK + ACK + response packet
+    deframer.reset()
+    assert (deframer.ack_count, deframer.nack_count) == (0, 0)
+    stream = bytes.fromhex("00 33 00 00 CC 03 40 40")
+    out: list[bytes] = []
+    for idx in range(len(stream)):
+        out.extend(deframer.feed(stream[idx : idx + 1]))
+    assert out == [b"\x40"]
+    assert deframer.nack_count == 1
+    assert deframer.ack_count == 1
+
+    # Opt-out mode treats 0xCC as a raw 204-byte packet length (waits for remaining bytes)
+    raw_deframer = sbl.SblDeframer(skip_ack_nack=False)
+    assert raw_deframer.feed(bytes.fromhex("00 CC 03 40 40")) == []
+    assert raw_deframer.ack_count == 0
+
+
 def test_silicon_profile_and_memory_map_helpers() -> None:
     mem_map = wirespec.SiliconMemoryMap(
         name="TEST_MCU",

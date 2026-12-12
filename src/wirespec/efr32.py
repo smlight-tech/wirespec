@@ -3,8 +3,8 @@
 
 """Silicon Labs Series 2 (EFR32xG21/xG24/xG26) flash maps and GBLv3 validators.
 
-Derived from public Silicon Labs Reference Manuals EFR32xG21-RM, EFR32xG24-RM,
-EFR32xG26-RM, and UG489 (Gecko Bootloader User's Guide).
+References: Silicon Labs EFR32xG21-RM, EFR32xG24-RM, EFR32xG26-RM, and UG489
+(Gecko Bootloader User's Guide).
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ __all__ = [
     "GblTagProtocol",
     "GblValidationError",
     "efr32_chip_by_name",
+    "extract_gbl3_metadata",
     "inspect_gbl3_for_chip",
     "parse_gbl3_tags",
     "validate_gbl3_for_chip",
@@ -333,6 +334,7 @@ def validate_gbl3_for_chip(
     has_compressed_program = False
     has_signature = False
     has_encryption = False
+    has_encrypted_data = False
     has_delta = False
 
     for tag in tags:
@@ -359,6 +361,8 @@ def validate_gbl3_for_chip(
             has_signature = True
         if tag_id in (Gbl3TagId.ENC_HEADER, Gbl3TagId.ENC_INIT, Gbl3TagId.ENC_GBL_DATA):
             has_encryption = True
+        if tag_id == Gbl3TagId.ENC_GBL_DATA:
+            has_encrypted_data = True
         if tag_id in (Gbl3TagId.DELTA, Gbl3TagId.DELTA_LZ4, Gbl3TagId.DELTA_LZMA):
             has_delta = True
 
@@ -382,7 +386,7 @@ def validate_gbl3_for_chip(
 
         windows.append((address, size))
 
-    if not windows and not (has_bootloader or has_se_upgrade):
+    if not windows and not (has_bootloader or has_se_upgrade or has_encrypted_data):
         raise GblValidationError(f"{chip.name}: GBL image contains no program tags")
 
     unchecked: list[str] = []
@@ -403,6 +407,12 @@ def validate_gbl3_for_chip(
         has_compressed_program=has_compressed_program,
         unchecked=tuple(unchecked),
     )
+
+
+def extract_gbl3_metadata(data: Buffer, *, max_tags: int = MAX_GBL3_TAGS) -> tuple[bytes, ...]:
+    """Extract raw opaque payloads of all ``Gbl3TagId.METADATA`` (0xF60808F6) tags in a GBLv3 image."""
+    tags = parse_gbl3_tags(data, max_tags=max_tags)
+    return tuple(tag.payload for tag in tags if tag.tag_id == Gbl3TagId.METADATA)
 
 
 def inspect_gbl3_for_chip(

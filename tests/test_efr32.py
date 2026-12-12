@@ -183,6 +183,30 @@ def test_validate_gbl3_for_chip_bytes_and_pygbl_duck_types() -> None:
     )
     with pytest.raises(efr32.GblValidationError, match="SE_UPGRADE"):
         efr32.validate_gbl3_for_chip(raw_se, mg24)
+
+    # Encrypted GBLv3 image (UG489 §2.3): HEADER -> ENC_INIT -> ENC_GBL_DATA -> END + CRC-32
+    raw_encrypted = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.ENC_INIT, b"\x01" * 16),
+            (efr32.Gbl3TagId.ENC_GBL_DATA, b"\xaa" * 64),
+        ]
+    )
+    enc_report = efr32.validate_gbl3_for_chip(raw_encrypted, mg24)
+    assert enc_report.structural_ok is True
+    assert enc_report.crc32_verified is True
+    assert enc_report.windows == ()
+    assert "encrypted_payload_decryption" in enc_report.unchecked
+
+    # ENC_INIT without ENC_GBL_DATA or plaintext PROG still fails
+    raw_enc_init_only = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.ENC_INIT, b"\x01" * 16),
+        ]
+    )
+    with pytest.raises(efr32.GblValidationError, match="no program tags"):
+        efr32.validate_gbl3_for_chip(raw_enc_init_only, mg24)
     assert efr32.validate_gbl3_for_chip(raw_se, mg24, allow_se_upgrade=True).windows == ((mg24.app_start, 16),)
 
     # No program tags
@@ -315,3 +339,29 @@ def test_inspect_gbl3_reports_integrity_and_unchecked_extents() -> None:
 
     assert efr32.inspect_gbl3_for_chip(bytearray(raw_plain), mg24) == plain_report
     assert efr32.inspect_gbl3_for_chip(memoryview(raw_plain), mg24) == plain_report
+
+
+def test_extract_gbl3_metadata_returns_raw_opaque_payloads() -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+    mg24 = efr32.EFR32MG24_1024K
+
+    no_meta = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.PROG, struct.pack("<I", mg24.app_start) + b"\xaa" * 16),
+        ]
+    )
+    assert efr32.extract_gbl3_metadata(no_meta) == ()
+
+    meta1 = b'{"fw_type":"zigbee_ncp"}'
+    meta2 = b"\x00\x01\xfe\xffopaque-binary"
+    with_meta = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.METADATA, meta1),
+            (efr32.Gbl3TagId.PROG, struct.pack("<I", mg24.app_start) + b"\xaa" * 16),
+            (efr32.Gbl3TagId.METADATA, meta2),
+        ]
+    )
+    assert efr32.extract_gbl3_metadata(with_meta) == (meta1, meta2)
+    assert efr32.extract_gbl3_metadata(memoryview(with_meta)) == (meta1, meta2)
