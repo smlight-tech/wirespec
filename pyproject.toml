@@ -27,7 +27,6 @@ keywords = [
     "mt",
     "znp",
     "spinel",
-    "mcp",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -44,9 +43,6 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 dependencies = []
-
-[project.scripts]
-wirespec-mcp = "wirespec.mcp:main"
 
 [project.urls]
 Homepage = "https://github.com/smlight-tech/wirespec"
