@@ -9,11 +9,13 @@ References: Silicon Labs EFR32xG21-RM, EFR32xG24-RM, EFR32xG26-RM, and UG489
 
 from __future__ import annotations
 
+import json
 import struct
 import zlib
-from collections.abc import Buffer, Sequence
-from dataclasses import dataclass
+from collections.abc import Buffer, Mapping, Sequence
+from dataclasses import dataclass, field
 from enum import IntEnum
+from types import MappingProxyType
 from typing import Final, Protocol
 
 from .sbl import MemoryRegion
@@ -30,6 +32,7 @@ __all__ = [
     "EFR32_CHIPS",
     "FORBIDDEN_APP_TAG_IDS",
     "MAX_GBL3_TAGS",
+    "NABUCASA_FW_TYPE_ALIASES",
     "Efr32ChipSpec",
     "Efr32SpecError",
     "Gbl3Tag",
@@ -37,10 +40,13 @@ __all__ = [
     "Gbl3ValidationReport",
     "GblTagProtocol",
     "GblValidationError",
+    "NabuCasaGblMetadata",
     "efr32_chip_by_name",
     "extract_gbl3_metadata",
     "inspect_gbl3_for_chip",
+    "normalize_nabucasa_fw_type",
     "parse_gbl3_tags",
+    "parse_nabucasa_gbl_metadata",
     "validate_gbl3_for_chip",
 ]
 
@@ -413,6 +419,82 @@ def extract_gbl3_metadata(data: Buffer, *, max_tags: int = MAX_GBL3_TAGS) -> tup
     """Extract raw opaque payloads of all ``Gbl3TagId.METADATA`` (0xF60808F6) tags in a GBLv3 image."""
     tags = parse_gbl3_tags(data, max_tags=max_tags)
     return tuple(tag.payload for tag in tags if tag.tag_id == Gbl3TagId.METADATA)
+
+
+NABUCASA_FW_TYPE_ALIASES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "ncp-uart-hw": "zigbee_ncp",
+        "ncp-uart-sw": "zigbee_ncp",
+        "rcp-uart-802154": "multipan",
+        "ot-rcp": "openthread_rcp",
+        "z-wave": "zwave_ncp",
+        "gecko-bootloader": "bootloader",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class NabuCasaGblMetadata:
+    """Parsed Nabu Casa GBLv3 JSON metadata (metadata_version 1 or 2)."""
+
+    metadata_version: int
+    fw_type: str
+    raw_fw_type: str
+    fw_version: str | None = None
+    sdk_version: str | None = None
+    baudrate: int | None = None
+    raw: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.raw, MappingProxyType):
+            object.__setattr__(self, "raw", MappingProxyType(dict(self.raw)))
+
+
+def normalize_nabucasa_fw_type(fw_type: str) -> str:
+    """Normalize legacy or alias Nabu Casa GBL firmware type names."""
+    stripped = fw_type.strip()
+    return NABUCASA_FW_TYPE_ALIASES.get(stripped.lower(), stripped)
+
+
+def _optional_non_empty_str(mapping: Mapping[str, object], key: str) -> str | None:
+    value = mapping.get(key)
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _optional_positive_int(mapping: Mapping[str, object], key: str) -> int | None:
+    value = mapping.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def parse_nabucasa_gbl_metadata(data: Buffer, *, max_tags: int = MAX_GBL3_TAGS) -> NabuCasaGblMetadata | None:
+    """Parse the first Nabu Casa JSON metadata tag (metadata_version 1 or 2) from a GBLv3 image."""
+    for raw_payload in extract_gbl3_metadata(data, max_tags=max_tags):
+        try:
+            parsed: object = json.loads(raw_payload.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        version = parsed.get("metadata_version")
+        if isinstance(version, bool) or not isinstance(version, int) or version not in (1, 2):
+            continue
+        raw_fw_type = parsed.get("fw_type")
+        if not isinstance(raw_fw_type, str) or not raw_fw_type.strip():
+            continue
+        raw_map: dict[str, object] = {str(k): v for k, v in parsed.items()}
+        return NabuCasaGblMetadata(
+            metadata_version=version,
+            fw_type=normalize_nabucasa_fw_type(raw_fw_type),
+            raw_fw_type=raw_fw_type,
+            fw_version=_optional_non_empty_str(raw_map, "fw_version"),
+            sdk_version=_optional_non_empty_str(raw_map, "sdk_version"),
+            baudrate=_optional_positive_int(raw_map, "baudrate"),
+            raw=MappingProxyType(raw_map),
+        )
+    return None
 
 
 def inspect_gbl3_for_chip(

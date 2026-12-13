@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import json
 import struct
 import zlib
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import pytest
 
+import wirespec
 from wirespec import efr32
 
 
@@ -365,3 +368,154 @@ def test_extract_gbl3_metadata_returns_raw_opaque_payloads() -> None:
     )
     assert efr32.extract_gbl3_metadata(with_meta) == (meta1, meta2)
     assert efr32.extract_gbl3_metadata(memoryview(with_meta)) == (meta1, meta2)
+
+
+@pytest.mark.parametrize(
+    ("raw_fw_type", "expected_fw_type"),
+    [
+        ("ncp-uart-hw", "zigbee_ncp"),
+        ("ncp-uart-sw", "zigbee_ncp"),
+        ("rcp-uart-802154", "multipan"),
+        ("ot-rcp", "openthread_rcp"),
+        ("z-wave", "zwave_ncp"),
+        ("gecko-bootloader", "bootloader"),
+        ("NCP-UART-HW", "zigbee_ncp"),
+        ("  ot-rcp  ", "openthread_rcp"),
+        ("zigbee_ncp", "zigbee_ncp"),
+        ("zigbee_router", "zigbee_router"),
+        ("openthread_rcp", "openthread_rcp"),
+        ("zwave_ncp", "zwave_ncp"),
+        ("bootloader", "bootloader"),
+        ("multipan", "multipan"),
+        ("unknown", "unknown"),
+        ("zerostack", "zerostack"),
+        ("custom_app", "custom_app"),
+        ("  unknown_fw  ", "unknown_fw"),
+    ],
+)
+def test_parse_nabucasa_gbl_metadata_fw_type_normalization(raw_fw_type: str, expected_fw_type: str) -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+    payload = json.dumps(
+        {
+            "metadata_version": 2,
+            "fw_type": raw_fw_type,
+            "fw_version": "7.4.4.0",
+            "sdk_version": "4.4.4",
+            "baudrate": 115200,
+            "extra_flag": True,
+        }
+    ).encode("utf-8")
+    raw = _make_gbl3([(efr32.Gbl3TagId.HEADER, hdr), (efr32.Gbl3TagId.METADATA, payload)])
+
+    meta = wirespec.parse_nabucasa_gbl_metadata(raw)
+    assert isinstance(meta, wirespec.NabuCasaGblMetadata)
+    assert meta.metadata_version == 2
+    assert meta.fw_type == expected_fw_type
+    assert meta.raw_fw_type == raw_fw_type
+    assert meta.fw_version == "7.4.4.0"
+    assert meta.sdk_version == "4.4.4"
+    assert meta.baudrate == 115200
+    assert isinstance(meta.raw, MappingProxyType)
+    assert meta.raw["extra_flag"] is True
+    assert wirespec.normalize_nabucasa_fw_type(raw_fw_type) == expected_fw_type
+
+
+def test_parse_nabucasa_gbl_metadata_v1_missing_and_skips_opaque_tags() -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+
+    # Missing metadata tag returns None
+    no_meta = _make_gbl3([(efr32.Gbl3TagId.HEADER, hdr)])
+    assert efr32.parse_nabucasa_gbl_metadata(no_meta) is None
+
+    # First tag is opaque binary, second tag is valid metadata_version=1
+    v1_payload = json.dumps(
+        {"metadata_version": 1, "fw_type": "zigbee_ncp", "baudrate": True, "fw_version": ""}
+    ).encode("utf-8")
+    mixed = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.METADATA, b"\xff\xfeopaque"),
+            (efr32.Gbl3TagId.METADATA, v1_payload),
+        ]
+    )
+    meta = efr32.parse_nabucasa_gbl_metadata(memoryview(mixed))
+    assert meta is not None
+    assert meta.metadata_version == 1
+    assert meta.fw_type == "zigbee_ncp"
+    assert meta.fw_version is None
+    assert meta.sdk_version is None
+    assert meta.baudrate is None
+
+
+@pytest.mark.parametrize(
+    "bad_meta",
+    [
+        b"",
+        b"\xff\xfe\xfd",
+        b"{not json",
+        b"[]",
+        b"123",
+        b'{"fw_type": "zigbee_router"}',
+        b'{"metadata_version": 99, "fw_type": "zigbee_ncp"}',
+        b'{"metadata_version": true, "fw_type": "zigbee_ncp"}',
+        b'{"metadata_version": 2, "fw_type": []}',
+        b'{"metadata_version": 2, "fw_type": ""}',
+        b'{"metadata_version": 2, "fw_type": "   "}',
+        b'{"metadata_version": 2, "fw_type": 0}',
+    ],
+)
+def test_parse_nabucasa_gbl_metadata_ignores_non_nabucasa_payloads(bad_meta: bytes) -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+    raw = _make_gbl3([(efr32.Gbl3TagId.HEADER, hdr), (efr32.Gbl3TagId.METADATA, bad_meta)])
+    assert efr32.parse_nabucasa_gbl_metadata(raw) is None
+
+
+def test_parse_nabucasa_gbl_metadata_edge_cases() -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+
+    for invalid_baud in (0, -1):
+        payload = json.dumps(
+            {
+                "metadata_version": 2,
+                "fw_type": "zigbee_ncp",
+                "fw_version": "   ",
+                "sdk_version": "\t\n",
+                "baudrate": invalid_baud,
+            }
+        ).encode("utf-8")
+        raw = _make_gbl3([(efr32.Gbl3TagId.HEADER, hdr), (efr32.Gbl3TagId.METADATA, payload)])
+        meta = efr32.parse_nabucasa_gbl_metadata(raw)
+        assert meta is not None
+        assert meta.fw_version is None
+        assert meta.sdk_version is None
+        assert meta.baudrate is None
+
+    first = json.dumps({"metadata_version": 1, "fw_type": "ncp-uart-hw", "fw_version": "7.4.4.0"}).encode("utf-8")
+    second = json.dumps({"metadata_version": 2, "fw_type": "ot-rcp", "fw_version": "2.4.4.0"}).encode("utf-8")
+    multi = _make_gbl3(
+        [
+            (efr32.Gbl3TagId.HEADER, hdr),
+            (efr32.Gbl3TagId.METADATA, first),
+            (efr32.Gbl3TagId.METADATA, second),
+        ]
+    )
+    meta = efr32.parse_nabucasa_gbl_metadata(multi)
+    assert meta is not None
+    assert meta.metadata_version == 1
+    assert meta.fw_type == "zigbee_ncp"
+    assert meta.fw_version == "7.4.4.0"
+
+
+def test_parse_nabucasa_gbl_metadata_rejects_truncated_or_corrupt_gbl() -> None:
+    hdr = struct.pack("<II", 0x03000000, 0)
+    with pytest.raises(efr32.GblValidationError):
+        efr32.parse_nabucasa_gbl_metadata(b"")
+    wrong_hdr = _make_gbl3([(efr32.Gbl3TagId.METADATA, b'{"metadata_version": 2, "fw_type": "zigbee_ncp"}')])
+    with pytest.raises(efr32.GblValidationError, match="HEADER"):
+        efr32.parse_nabucasa_gbl_metadata(wrong_hdr)
+    valid = _make_gbl3([(efr32.Gbl3TagId.HEADER, hdr)])
+    with pytest.raises(efr32.GblValidationError):
+        efr32.parse_nabucasa_gbl_metadata(valid[:-3])
+    bad_crc = _make_gbl3([(efr32.Gbl3TagId.HEADER, hdr)], crc_override=0xDEADBEEF)
+    with pytest.raises(efr32.GblValidationError, match="CRC-32"):
+        efr32.parse_nabucasa_gbl_metadata(bad_crc)
