@@ -18,6 +18,8 @@ __all__ = [
     "MT_SUBSYSTEM_MASK",
     "MT_TYPE_MASK",
     "MtCap",
+    "MtCrashDumpDiag",
+    "MtCrashDumpResponse",
     "MtDeframer",
     "MtError",
     "MtFrame",
@@ -30,13 +32,22 @@ __all__ = [
     "MtSubsystem",
     "MtSysCommand",
     "MtType",
+    "MtVersionInfo",
     "decode_mt_frame",
     "decode_rpc_error",
+    "decode_sys_crash_dump_clear_srsp",
+    "decode_sys_crash_dump_srsp",
+    "decode_sys_model_name_srsp",
     "decode_sys_ping_srsp",
     "decode_sys_reset_ind",
+    "decode_sys_version_srsp",
     "encode_mt_frame",
+    "encode_sys_crash_dump_clear",
+    "encode_sys_crash_dump_req",
+    "encode_sys_model_name",
     "encode_sys_ping",
     "encode_sys_reset_req",
+    "encode_sys_version",
     "is_rpc_error",
     "mt_cmd0",
     "mt_fcs",
@@ -49,6 +60,11 @@ MT_TYPE_MASK: Final = 0xE0
 MT_SUBSYSTEM_MASK: Final = 0x1F
 
 _U16_LE: Final = struct.Struct("<H")
+_VERSION_BASE_STRUCT: Final = struct.Struct("<BBBBB")
+_VERSION_REV_STRUCT: Final = struct.Struct("<I")
+_CRASH_REQ_STRUCT: Final = struct.Struct("<HB")
+_CRASH_HDR_STRUCT: Final = struct.Struct("<BHHB")
+_CRASH_DIAG_STRUCT: Final = struct.Struct("<BIBIHBBBB")
 
 
 class MtError(ValueError):
@@ -90,6 +106,9 @@ class MtSysCommand(IntEnum):
     RESET_REQ = 0x00
     PING = 0x01
     VERSION = 0x02
+    MODEL_NAME = 0x2F
+    CRASH_DUMP_REQ = 0x38
+    CRASH_DUMP_CLEAR = 0x39
     ZS_CAPS = 0x73
     RUNTIME_SELECT = 0x7F
     RESET_IND = 0x80
@@ -107,6 +126,8 @@ class MtCap(IntFlag):
     UTIL = 0x0040
     DEBUG = 0x0080
     APP = 0x0100
+    GP = 0x0200
+    APP_CNF = 0x0400
     ZOAD = 0x1000
     ZS = 0x2000
 
@@ -382,6 +403,43 @@ class MtDeframer:
         return frames
 
 
+@dataclass(frozen=True, slots=True)
+class MtVersionInfo:
+    """Decoded `SYS_VERSION` (`0x61 0x02`) SRSP payload."""
+
+    transport_rev: int
+    product: int
+    major_rel: int
+    minor_rel: int
+    maint_rel: int
+    revision: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MtCrashDumpDiag:
+    """Diagnostic metadata returned by `SYS_CRASH_DUMP_REQ` when no dump is persisted (`status == 1`)."""
+
+    sram_magic: int
+    sram_diag: int
+    entry_magic: int
+    hw_source: int
+    persist_status: int
+    init_status: int
+    read_status: int
+    boot_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class MtCrashDumpResponse:
+    """Decoded `SYS_CRASH_DUMP_REQ` (`0x61 0x38`) SRSP payload."""
+
+    status: int
+    total_len: int
+    offset: int
+    data: bytes
+    diag: MtCrashDumpDiag | None = None
+
+
 def encode_sys_ping() -> bytes:
     """Encode a `SYS_PING` SREQ frame (`0x21 0x01`)."""
     return encode_mt_frame(mt_cmd0(MtType.SREQ, MtSubsystem.SYS), MtSysCommand.PING)
@@ -398,6 +456,143 @@ def decode_sys_ping_srsp(frame: MtFrame) -> int:
 
     (caps,) = _U16_LE.unpack(frame.payload)
     return int(caps)
+
+
+def encode_sys_version() -> bytes:
+    """Encode a `SYS_VERSION` SREQ frame (`0x21 0x02`)."""
+    return encode_mt_frame(mt_cmd0(MtType.SREQ, MtSubsystem.SYS), MtSysCommand.VERSION)
+
+
+def decode_sys_version_srsp(frame: MtFrame) -> MtVersionInfo:
+    """Decode a `SYS_VERSION` SRSP (`0x61 0x02`, 5-byte legacy or 9-byte Z-Stack 3.x / ZeroStack)."""
+    expected_cmd0 = mt_cmd0(MtType.SRSP, MtSubsystem.SYS)
+    if frame.cmd0 != expected_cmd0 or frame.cmd1 != MtSysCommand.VERSION:
+        raise MtFrameError(f"expected SYS_VERSION SRSP (0x61 0x02), got 0x{frame.cmd0:02X} 0x{frame.cmd1:02X}")
+
+    n = len(frame.payload)
+    if n < 5 or (5 < n < 9):
+        raise MtFrameError(f"SYS_VERSION SRSP payload must be 5 or >=9 bytes, got {n}")
+
+    transport_rev, product, major_rel, minor_rel, maint_rel = _VERSION_BASE_STRUCT.unpack_from(frame.payload, 0)
+    revision: int | None = None
+    if n >= 9:
+        (revision,) = _VERSION_REV_STRUCT.unpack_from(frame.payload, 5)
+
+    return MtVersionInfo(
+        transport_rev=transport_rev,
+        product=product,
+        major_rel=major_rel,
+        minor_rel=minor_rel,
+        maint_rel=maint_rel,
+        revision=revision,
+    )
+
+
+def encode_sys_crash_dump_req(offset: SupportsInt, length: SupportsInt) -> bytes:
+    """Encode a ZeroStack `SYS_CRASH_DUMP_REQ` SREQ frame (`0x21 0x38`, `[offset: u16 LE, length: u8]`)."""
+    if isinstance(offset, bool) or isinstance(length, bool):
+        raise MtFrameError("SYS_CRASH_DUMP_REQ offset and length must be integers, not bool")
+    off = int(offset)
+    want = int(length)
+    if not 0 <= off <= 0xFFFF:
+        raise MtFrameError(f"SYS_CRASH_DUMP_REQ offset out of range (0..65535): {off}")
+    if not 0 <= want <= 0xFF:
+        raise MtFrameError(f"SYS_CRASH_DUMP_REQ length out of range (0..255): {want}")
+    return encode_mt_frame(
+        mt_cmd0(MtType.SREQ, MtSubsystem.SYS),
+        MtSysCommand.CRASH_DUMP_REQ,
+        _CRASH_REQ_STRUCT.pack(off, want),
+    )
+
+
+def decode_sys_crash_dump_srsp(frame: MtFrame) -> MtCrashDumpResponse:
+    """Decode a ZeroStack `SYS_CRASH_DUMP_REQ` SRSP (`0x61 0x38`)."""
+    expected_cmd0 = mt_cmd0(MtType.SRSP, MtSubsystem.SYS)
+    if frame.cmd0 != expected_cmd0 or frame.cmd1 != MtSysCommand.CRASH_DUMP_REQ:
+        raise MtFrameError(f"expected SYS_CRASH_DUMP_REQ SRSP (0x61 0x38), got 0x{frame.cmd0:02X} 0x{frame.cmd1:02X}")
+
+    if not frame.payload:
+        raise MtFrameError("SYS_CRASH_DUMP_REQ SRSP payload is empty")
+
+    status = frame.payload[0]
+    if status == 1:
+        if len(frame.payload) != _CRASH_DIAG_STRUCT.size:
+            raise MtFrameError(
+                f"SYS_CRASH_DUMP_REQ status=1 diag payload must be {_CRASH_DIAG_STRUCT.size} bytes, "
+                f"got {len(frame.payload)}"
+            )
+        (
+            _,
+            sram_magic,
+            sram_diag,
+            entry_magic,
+            hw_source,
+            persist_status,
+            init_status,
+            read_status,
+            boot_count,
+        ) = _CRASH_DIAG_STRUCT.unpack(frame.payload)
+        return MtCrashDumpResponse(
+            status=status,
+            total_len=0,
+            offset=0,
+            data=b"",
+            diag=MtCrashDumpDiag(
+                sram_magic=sram_magic,
+                sram_diag=sram_diag,
+                entry_magic=entry_magic,
+                hw_source=hw_source,
+                persist_status=persist_status,
+                init_status=init_status,
+                read_status=read_status,
+                boot_count=boot_count,
+            ),
+        )
+
+    if len(frame.payload) < _CRASH_HDR_STRUCT.size:
+        raise MtFrameError(
+            f"SYS_CRASH_DUMP_REQ SRSP payload must be at least {_CRASH_HDR_STRUCT.size} bytes, got {len(frame.payload)}"
+        )
+    _, total_len, offset, chunk_len = _CRASH_HDR_STRUCT.unpack_from(frame.payload, 0)
+    data = frame.payload[_CRASH_HDR_STRUCT.size :]
+    if len(data) != chunk_len:
+        raise MtFrameError(f"SYS_CRASH_DUMP_REQ SRSP chunk_len={chunk_len} does not match data length {len(data)}")
+    return MtCrashDumpResponse(status=status, total_len=total_len, offset=offset, data=data)
+
+
+def encode_sys_crash_dump_clear() -> bytes:
+    """Encode a ZeroStack `SYS_CRASH_DUMP_CLEAR` SREQ frame (`0x21 0x39`)."""
+    return encode_mt_frame(mt_cmd0(MtType.SREQ, MtSubsystem.SYS), MtSysCommand.CRASH_DUMP_CLEAR)
+
+
+def decode_sys_crash_dump_clear_srsp(frame: MtFrame) -> int:
+    """Decode the 1-byte status from a ZeroStack `SYS_CRASH_DUMP_CLEAR` SRSP (`0x61 0x39`)."""
+    expected_cmd0 = mt_cmd0(MtType.SRSP, MtSubsystem.SYS)
+    if frame.cmd0 != expected_cmd0 or frame.cmd1 != MtSysCommand.CRASH_DUMP_CLEAR:
+        raise MtFrameError(f"expected SYS_CRASH_DUMP_CLEAR SRSP (0x61 0x39), got 0x{frame.cmd0:02X} 0x{frame.cmd1:02X}")
+    if len(frame.payload) != 1:
+        raise MtFrameError(f"SYS_CRASH_DUMP_CLEAR SRSP payload must be 1 byte, got {len(frame.payload)}")
+    return frame.payload[0]
+
+
+def encode_sys_model_name() -> bytes:
+    """Encode a SMLIGHT/ZeroStack `SYS_MODEL_NAME` SREQ frame (`0x21 0x2F`)."""
+    return encode_mt_frame(mt_cmd0(MtType.SREQ, MtSubsystem.SYS), MtSysCommand.MODEL_NAME)
+
+
+def decode_sys_model_name_srsp(frame: MtFrame) -> str | None:
+    """Decode the model string from a `SYS_MODEL_NAME` SRSP (`0x61 0x2F`)."""
+    expected_cmd0 = mt_cmd0(MtType.SRSP, MtSubsystem.SYS)
+    if frame.cmd0 != expected_cmd0 or frame.cmd1 != MtSysCommand.MODEL_NAME:
+        raise MtFrameError(f"expected SYS_MODEL_NAME SRSP (0x61 0x2F), got 0x{frame.cmd0:02X} 0x{frame.cmd1:02X}")
+
+    raw = frame.payload.rstrip(b"\x00").strip()
+    if not raw:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise MtFrameError(f"SYS_MODEL_NAME SRSP payload is not valid UTF-8: {err}") from err
 
 
 def encode_sys_reset_req(reset_type: MtResetType | SupportsInt = MtResetType.HARD) -> bytes:

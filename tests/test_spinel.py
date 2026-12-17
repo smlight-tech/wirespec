@@ -27,7 +27,9 @@ from wirespec import spinel
         (2_097_151, "ffff7f"),
         # ZeroStack vendor property IDs
         (0x3C20, "a078"),
-        (0x3C22, "a278"),
+        (0x3C80, "8079"),
+        (0x3C81, "8179"),
+        (0x3C82, "8279"),
     ],
 )
 def test_spinel_packed_uint_golden_vectors(value: int, encoded_hex: str) -> None:
@@ -290,8 +292,8 @@ def test_spinel_frame_ergonomic_methods() -> None:
         nli=1,
     )
     assert isinstance(set_frame.value, bytes)
-    # Header 0x80 | (1 << 4) | 4 = 0x94, cmd=0x03 (SET), prop=0x3C20 (a0 78), value=01 "SLZB-06M"
-    expected_set_raw = bytes.fromhex("9403a07801") + b"SLZB-06M"
+    # Header 0x80 | (1 << 4) | 4 = 0x94, cmd=0x03 (SET), prop=0x3C80 (80 79), value=01 "SLZB-06M"
+    expected_set_raw = bytes.fromhex("9403807901") + b"SLZB-06M"
     assert set_frame.to_bytes() == expected_set_raw
     set_hdlc = set_frame.to_hdlc()
     assert spinel.decode_hdlc_frame(set_hdlc) == expected_set_raw

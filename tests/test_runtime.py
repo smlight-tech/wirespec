@@ -182,7 +182,7 @@ def test_spinel_runtime_caps_query_and_select_wire_roundtrips() -> None:
     assert spinel.decode_hdlc_frame(proto_get) == b"\x81\x02\x01"
 
     caps_get = runtime.encode_spinel_runtime_caps_get(tid=1)
-    assert spinel.decode_hdlc_frame(caps_get) == bytes.fromhex("8102a278")
+    assert spinel.decode_hdlc_frame(caps_get) == bytes.fromhex("81028179")
 
     caps_is = spinel.decode_spinel_hdlc(
         spinel.encode_spinel_hdlc(
@@ -195,11 +195,11 @@ def test_spinel_runtime_caps_query_and_select_wire_roundtrips() -> None:
     assert runtime.decode_spinel_runtime_caps(caps_is) == (runtime.RuntimeCap.ZNP | runtime.RuntimeCap.OT_RCP)
 
     rt_query = runtime.encode_spinel_runtime_query(tid=1)
-    assert spinel.decode_hdlc_frame(rt_query) == bytes.fromhex("8102a078")
+    assert spinel.decode_hdlc_frame(rt_query) == bytes.fromhex("81028079")
 
     # SET [target] only (no reset byte)
     rt_switch = runtime.encode_spinel_runtime_select(runtime.RuntimeMode.ZNP, tid=2)
-    assert spinel.decode_hdlc_frame(rt_switch) == bytes.fromhex("8203a07801")
+    assert spinel.decode_hdlc_frame(rt_switch) == bytes.fromhex("8203807901")
 
     rt_switch_sku = runtime.encode_spinel_runtime_select(runtime.RuntimeMode.ZNP, sku="SLZB-06M", tid=3)
     assert spinel.decode_spinel_frame(spinel.decode_hdlc_frame(rt_switch_sku)) == spinel.SpinelFrame(
@@ -223,6 +223,35 @@ def test_spinel_runtime_caps_query_and_select_wire_roundtrips() -> None:
         pending=runtime.RuntimeMode.ZNP,
         epoch=42,
     )
+
+    # Legacy 0x3C20 PROP_VALUE_IS still decodes cleanly
+    rt_legacy_is = spinel.decode_spinel_hdlc(
+        spinel.encode_spinel_hdlc(
+            spinel.SpinelCommand.PROP_VALUE_IS,
+            tid=2,
+            prop=spinel.SpinelProperty.VENDOR_RUNTIME_SELECT_LEGACY,
+            value=struct.pack("<BBI", runtime.RuntimeMode.OT_RCP, runtime.RuntimeMode.ZNP, 42),
+        )
+    )
+    assert runtime.decode_spinel_runtime_header(rt_legacy_is) == runtime.RuntimeHeader(
+        active=runtime.RuntimeMode.OT_RCP,
+        pending=runtime.RuntimeMode.ZNP,
+        epoch=42,
+    )
+
+    # PROP_VENDOR_MODEL_NAME (0x3C82) GET + NUL-terminated UTF-8 decode
+    model_get = runtime.encode_spinel_model_name_get(tid=4)
+    assert spinel.decode_hdlc_frame(model_get) == bytes.fromhex("84028279")
+
+    model_is = spinel.decode_spinel_hdlc(
+        spinel.encode_spinel_hdlc(
+            spinel.SpinelCommand.PROP_VALUE_IS,
+            tid=4,
+            prop=spinel.SpinelProperty.VENDOR_MODEL_NAME,
+            value=b"SLZB-MR1\x00",
+        )
+    )
+    assert runtime.decode_spinel_model_name(model_is) == "SLZB-MR1"
 
     # PROP_LAST_STATUS failures propagate with spinel_status intact
     not_found = spinel.decode_spinel_hdlc(

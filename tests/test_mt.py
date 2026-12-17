@@ -242,3 +242,113 @@ def test_mt_frame_ergonomics_and_reset_type() -> None:
         mt.MtFrame.build(0x80, mt.MtSubsystem.SYS, 0x01)
     with pytest.raises(mt.MtFrameError, match="subsystem"):
         mt.MtFrame.build(mt.MtType.SREQ, 32, 0x01)
+
+
+def test_sys_model_name_encode_and_decode() -> None:
+    assert int(mt.MtSysCommand.MODEL_NAME) == 0x2F
+    assert mt.encode_sys_model_name() == bytes.fromhex("fe00212f0e")
+
+    srsp = mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.MODEL_NAME, payload=b"SMLIGHT SLZB-06P7U")
+    assert mt.decode_sys_model_name_srsp(srsp) == "SMLIGHT SLZB-06P7U"
+
+    nul_padded = mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.MODEL_NAME, payload=b" SMLIGHT SLZB-07Mg24 \x00\x00")
+    assert mt.decode_sys_model_name_srsp(nul_padded) == "SMLIGHT SLZB-07Mg24"
+
+    empty = mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.MODEL_NAME, payload=b"\x00\x00")
+    assert mt.decode_sys_model_name_srsp(empty) is None
+
+    with pytest.raises(mt.MtFrameError, match="expected SYS_MODEL_NAME SRSP"):
+        mt.decode_sys_model_name_srsp(mt.MtFrame(cmd0=0x61, cmd1=0x01, payload=b"SMLIGHT"))
+
+    with pytest.raises(mt.MtFrameError, match="not valid UTF-8"):
+        mt.decode_sys_model_name_srsp(mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.MODEL_NAME, payload=b"\xff\xfe"))
+
+
+def test_mt_cap_gp_and_app_cnf_and_sys_version() -> None:
+    znp_caps = mt.MtCap.SYS | mt.MtCap.AF | mt.MtCap.ZDO | mt.MtCap.UTIL | mt.MtCap.APP_CNF | mt.MtCap.ZS
+    assert int(znp_caps) == 0x2459
+    assert int(mt.MtCap.GP) == 0x0200
+    assert int(mt.MtCap.APP_CNF) == 0x0400
+
+    assert mt.encode_sys_version() == bytes.fromhex("fe00210223")
+
+    # 9-byte ZeroStack ZNP SRSP: [2, 1, 1, 0, 4, rev=20261217 LE]
+    srsp9 = mt.MtFrame(
+        cmd0=0x61,
+        cmd1=mt.MtSysCommand.VERSION,
+        payload=bytes([2, 1, 1, 0, 4]) + (20261217).to_bytes(4, "little"),
+    )
+    assert mt.decode_sys_version_srsp(srsp9) == mt.MtVersionInfo(
+        transport_rev=2, product=1, major_rel=1, minor_rel=0, maint_rel=4, revision=20261217
+    )
+
+    # 5-byte legacy Z-Stack 1.2 SRSP (no revision field)
+    srsp5 = mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.VERSION, payload=bytes([2, 0, 2, 6, 3]))
+    assert mt.decode_sys_version_srsp(srsp5) == mt.MtVersionInfo(
+        transport_rev=2, product=0, major_rel=2, minor_rel=6, maint_rel=3, revision=None
+    )
+
+    with pytest.raises(mt.MtFrameError, match="5 or >=9 bytes"):
+        mt.decode_sys_version_srsp(
+            mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.VERSION, payload=b"\x02\x01\x01\x00\x04\x00")
+        )
+
+
+def test_sys_crash_dump_req_and_clear() -> None:
+    assert mt.encode_sys_crash_dump_req(0x0010, 64) == bytes.fromhex("fe0321381000404a")
+    assert mt.encode_sys_crash_dump_clear() == bytes.fromhex("fe00213918")
+
+    # status=0 data chunk
+    chunk_srsp = mt.MtFrame(
+        cmd0=0x61,
+        cmd1=mt.MtSysCommand.CRASH_DUMP_REQ,
+        payload=bytes([0, 0x48, 0x01, 0x00, 0x00, 4, 0xDE, 0xAD, 0xBE, 0xEF]),
+    )
+    assert mt.decode_sys_crash_dump_srsp(chunk_srsp) == mt.MtCrashDumpResponse(
+        status=0, total_len=0x0148, offset=0, data=b"\xde\xad\xbe\xef", diag=None
+    )
+
+    # status=1 diagnostic payload (16 bytes)
+    diag_payload = (
+        bytes([1])
+        + (0xA1B2C3D4).to_bytes(4, "little")
+        + bytes([0x09])
+        + (0x05060708).to_bytes(4, "little")
+        + (0x0B0C).to_bytes(2, "little")
+        + bytes([0x0D, 0x0E, 0x0F, 0x10])
+    )
+    diag_srsp = mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.CRASH_DUMP_REQ, payload=diag_payload)
+    assert mt.decode_sys_crash_dump_srsp(diag_srsp) == mt.MtCrashDumpResponse(
+        status=1,
+        total_len=0,
+        offset=0,
+        data=b"",
+        diag=mt.MtCrashDumpDiag(
+            sram_magic=0xA1B2C3D4,
+            sram_diag=0x09,
+            entry_magic=0x05060708,
+            hw_source=0x0B0C,
+            persist_status=0x0D,
+            init_status=0x0E,
+            read_status=0x0F,
+            boot_count=0x10,
+        ),
+    )
+
+    # status=2 bad request (6 bytes)
+    bad_srsp = mt.MtFrame(
+        cmd0=0x61,
+        cmd1=mt.MtSysCommand.CRASH_DUMP_REQ,
+        payload=bytes([2, 0x48, 0x01, 0x48, 0x01, 0]),
+    )
+    assert mt.decode_sys_crash_dump_srsp(bad_srsp) == mt.MtCrashDumpResponse(
+        status=2, total_len=0x0148, offset=0x0148, data=b"", diag=None
+    )
+
+    clear_srsp = mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.CRASH_DUMP_CLEAR, payload=b"\x00")
+    assert mt.decode_sys_crash_dump_clear_srsp(clear_srsp) == 0
+
+    with pytest.raises(mt.MtFrameError, match="chunk_len"):
+        mt.decode_sys_crash_dump_srsp(
+            mt.MtFrame(cmd0=0x61, cmd1=mt.MtSysCommand.CRASH_DUMP_REQ, payload=bytes([0, 0x48, 0x01, 0, 0, 4, 0xDE]))
+        )
