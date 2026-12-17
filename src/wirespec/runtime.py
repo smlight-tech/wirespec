@@ -47,11 +47,13 @@ __all__ = [
     "decode_mt_runtime_select_srsp",
     "decode_mt_zs_caps_srsp",
     "decode_runtime_header_bytes",
+    "decode_spinel_model_name",
     "decode_spinel_runtime_caps",
     "decode_spinel_runtime_header",
     "encode_mt_runtime_query",
     "encode_mt_runtime_select",
     "encode_mt_zs_caps_req",
+    "encode_spinel_model_name_get",
     "encode_spinel_protocol_version_get",
     "encode_spinel_runtime_caps_get",
     "encode_spinel_runtime_query",
@@ -393,12 +395,36 @@ def encode_spinel_runtime_select(
 
 
 def decode_spinel_runtime_header(frame: SpinelFrame) -> RuntimeHeader:
-    """Decode `PROP_VALUE_IS(VENDOR_RUNTIME_SELECT)` into `RuntimeHeader`."""
+    """Decode `PROP_VALUE_IS(VENDOR_RUNTIME_SELECT)` (or legacy `0x3C20`) into `RuntimeHeader`."""
     _raise_if_last_status(frame, "PROP_VENDOR_RUNTIME_SELECT")
 
-    if frame.command != SpinelCommand.PROP_VALUE_IS or frame.prop != SpinelProperty.VENDOR_RUNTIME_SELECT:
+    if frame.command != SpinelCommand.PROP_VALUE_IS or frame.prop not in (
+        SpinelProperty.VENDOR_RUNTIME_SELECT,
+        SpinelProperty.VENDOR_RUNTIME_SELECT_LEGACY,
+    ):
         raise SpinelFrameError(
             f"expected PROP_VALUE_IS(VENDOR_RUNTIME_SELECT), got command={frame.command} prop={frame.prop!r}"
         )
 
     return decode_runtime_header_bytes(frame.value)
+
+
+def encode_spinel_model_name_get(*, tid: SupportsInt = 1, nli: SupportsInt = 0) -> bytes:
+    """Encode HDLC-Lite Spinel `PROP_VALUE_GET(VENDOR_MODEL_NAME)` (`0x3C82`)."""
+    return encode_prop_get(SpinelProperty.VENDOR_MODEL_NAME, tid=tid, nli=nli)
+
+
+def decode_spinel_model_name(frame: SpinelFrame) -> str:
+    """Decode `PROP_VALUE_IS(VENDOR_MODEL_NAME)` NUL-terminated UTF-8 string."""
+    _raise_if_last_status(frame, "PROP_VENDOR_MODEL_NAME")
+
+    if frame.command != SpinelCommand.PROP_VALUE_IS or frame.prop != SpinelProperty.VENDOR_MODEL_NAME:
+        raise SpinelFrameError(
+            f"expected PROP_VALUE_IS(VENDOR_MODEL_NAME), got command={frame.command} prop={frame.prop!r}"
+        )
+
+    raw = frame.value.rstrip(b"\x00")
+    try:
+        return raw.decode("utf-8").strip()
+    except UnicodeDecodeError as err:
+        raise SpinelFrameError(f"PROP_VENDOR_MODEL_NAME payload is not valid UTF-8: {err}") from err
