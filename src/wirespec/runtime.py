@@ -34,6 +34,7 @@ from .spinel import (
 
 __all__ = [
     "AUTOBAUD_RATES",
+    "MT_ZS_CAPS_FAST_BACKUP",
     "MT_ZS_CAPS_RUNTIME_MASK",
     "MT_ZS_CAPS_RUNTIME_SHIFT",
     "MT_ZS_CAPS_VERSION",
@@ -60,6 +61,7 @@ __all__ = [
     "encode_spinel_runtime_select",
     "parse_runtime_mode",
     "runtime_mode_to_cap",
+    "supports_fast_backup",
     "supports_zs_caps",
     "validate_runtime_sku",
 ]
@@ -68,6 +70,7 @@ RUNTIME_SKU_MAX: Final = 32
 AUTOBAUD_RATES: Final[tuple[int, ...]] = (1_000_000, 460_800, 115_200)
 
 MT_ZS_CAPS_VERSION: Final = 1
+MT_ZS_CAPS_FAST_BACKUP: Final = 1 << 4
 MT_ZS_CAPS_RUNTIME_SHIFT: Final = 8
 MT_ZS_CAPS_RUNTIME_MASK: Final = 0x0700
 
@@ -262,6 +265,11 @@ def supports_zs_caps(ping_capabilities: SupportsInt) -> bool:
         raise RuntimeWireError("ping_capabilities must be an integer, got bool")
 
     return bool(int(ping_capabilities) & int(MtCap.ZS))
+
+
+def supports_fast_backup(caps: ZsCapsInfo) -> bool:
+    """Return True if `SYS_ZS_CAPS` advertises `SYS_ZS_BACKUP_EXPORT` / `IMPORT` (`1 << 4`)."""
+    return bool(caps.granted & MT_ZS_CAPS_FAST_BACKUP) or bool(caps.features & MT_ZS_CAPS_FAST_BACKUP)
 
 
 def encode_mt_zs_caps_req(*, want: int = 0, window: int = 1) -> bytes:

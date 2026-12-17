@@ -111,6 +111,12 @@ def test_register_decoders() -> None:
     assert sbl_f2.decode_flash_size(44, m33=False, page_size=8192) == 352 * 1024
     assert sbl_f2.decode_flash_size((88).to_bytes(4, "little"), m33=False, page_size=8192) == 704 * 1024
     assert sbl_f2.decode_flash_size(0x00000200, m33=True, page_size=2048) == 1024 * 1024
+    # SECTORS[7:0]=0xA0, bit 7 set
+    assert sbl_f2.decode_flash_size(0xA0, m33=False, page_size=8192) == 1280 * 1024
+    # bits 31:8 set, must be masked off
+    assert sbl_f2.decode_flash_size(0xFFFFFF2C, m33=False, page_size=8192) == 352 * 1024
+    # SECTORS[9:7]=4, bits 31:10 and 6:0 set
+    assert sbl_f2.decode_flash_size(0xFFFFFE7F, m33=True, page_size=2048) == 1024 * 1024
 
     bl = sbl_f2.decode_bl_config(b"\xc5\x0f\x00\xc5")
     assert bl == sbl_f2.BlConfig(bootloader_enable=0xC5, bl_level=0, bl_pin_number=15, bl_enable=0xC5)

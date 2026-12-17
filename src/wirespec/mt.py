@@ -109,6 +109,8 @@ class MtSysCommand(IntEnum):
     MODEL_NAME = 0x2F
     CRASH_DUMP_REQ = 0x38
     CRASH_DUMP_CLEAR = 0x39
+    ZS_BACKUP_EXPORT = 0x70
+    ZS_BACKUP_IMPORT = 0x71
     ZS_CAPS = 0x73
     RUNTIME_SELECT = 0x7F
     RESET_IND = 0x80

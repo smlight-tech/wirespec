@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from importlib.metadata import version
 
-from . import ash, detect, efr32, esp, ezsp, mcuboot, mt, runtime, sbl, sbl_f2, slzb, spinel, xmodem
+from . import ash, backup, detect, efr32, esp, ezsp, mcuboot, mt, runtime, sbl, sbl_f2, slzb, spinel, xmodem
 from .detect import FirmwareFormat, detect_format
 from .efr32 import NabuCasaGblMetadata, normalize_nabucasa_fw_type, parse_nabucasa_gbl_metadata
 from .sbl import MemoryRegion, SiliconMemoryMap, SiliconProfile
@@ -22,6 +22,7 @@ __all__ = [
     "SiliconProfile",
     "__version__",
     "ash",
+    "backup",
     "detect",
     "detect_format",
     "efr32",
